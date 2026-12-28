@@ -8,8 +8,8 @@ mkdir -p "$WORK" "$OUT"
 BEGONIA_VER="v0.2.1"
 BEGONIA_BASE="https://github.com/eyesblue/begonia-linux/releases/download/${BEGONIA_VER}"
 
-WILDOS_TAG="v2026.12.25.1643"
-WILDOS_ZIP="wildos-google-oriole-2026.12.25.1643.zip"
+WILDOS_TAG="v2026.12.17.1335"
+WILDOS_ZIP="wildos-oneplus-fajita-2026.12.17.1335.zip"
 WILDOS_URL="https://github.com/wildorigins/wildos-mobile/releases/download/${WILDOS_TAG}/${WILDOS_ZIP}"
 
 log() { echo "===> $*"; }
@@ -37,8 +37,11 @@ unzip -q -o "$WORK/wildos/${WILDOS_ZIP}" -d "$WORK/wildos/extracted"
 log "Contents of Wild OS Mobile zip:"
 ls -lhR "$WORK/wildos/extracted"
 
-# Find system image inside Wild OS zip (oriole packs it in userdata.img, fajita in system*.img)
-SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' -o -name 'userdata.img' \) | head -n 1)"
+# Find system image inside Wild OS zip (prefer system*.img / *.erofs over userdata.img)
+SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' \) | head -n 1)"
+if [ -z "$SYS_IMG" ]; then
+  SYS_IMG="$(find "$WORK/wildos/extracted" -type f -name 'userdata.img' | head -n 1)"
+fi
 if [ -z "$SYS_IMG" ]; then
   echo "ERROR: Could not find system or userdata image in Wild OS zip!"
   exit 1
