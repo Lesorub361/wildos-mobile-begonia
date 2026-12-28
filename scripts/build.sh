@@ -18,9 +18,8 @@ log "Checking system tools"
 which simg2img img2simg fsck.erofs mkfs.ext4 cpio gzip unzip curl python3 || true
 
 log "Downloading AOSP mkbootimg tools"
-mkdir -p "$WORK/mkbootimg"
-curl -sSL -f "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/mkbootimg.py?format=TEXT" | base64 -d > "$WORK/mkbootimg/mkbootimg.py"
-curl -sSL -f "https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/unpack_bootimg.py?format=TEXT" | base64 -d > "$WORK/mkbootimg/unpack_bootimg.py"
+rm -rf "$WORK/mkbootimg"
+git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$WORK/mkbootimg"
 chmod +x "$WORK/mkbootimg/mkbootimg.py" "$WORK/mkbootimg/unpack_bootimg.py"
 
 log "Downloading begonia-linux ${BEGONIA_VER} assets"
@@ -301,7 +300,8 @@ for panel in csot tianma; do
     --out "$UNPACK" > "$UNPACK/info.txt"
   cat "$UNPACK/info.txt"
 
-  # Reuse begonia's initramfs as base (it already contains the right kernel modules & busybox for arm64!)
+  # Check ramdisk format and unpack
+  log "Ramdisk format for ${panel}: $(file -b "$UNPACK/ramdisk")"
   INITRD_DIR="$WORK/initrd_${panel}"
   rm -rf "$INITRD_DIR"
   mkdir -p "$INITRD_DIR"
@@ -311,16 +311,32 @@ for panel in csot tianma; do
       zstd -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
     elif file "$UNPACK/ramdisk" | grep -qi gzip; then
       gzip -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
+    elif file "$UNPACK/ramdisk" | grep -qi lz4; then
+      lz4 -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
     elif file "$UNPACK/ramdisk" | grep -qi xz; then
       xz -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
     else
       cpio -idmu < "$UNPACK/ramdisk" 2>/dev/null || true
     fi
   )
-
-  # Check if busybox exists in begonia's initramfs
-  if [ -x "$INITRD_DIR/bin/busybox" ] || [ -x "$INITRD_DIR/usr/bin/busybox" ]; then
-    log "Patching /init in ${panel} initramfs to boot Wild OS Mobile (LABEL=wildos-root)"
+  log "Extracted ${panel} initramfs top-level:"
+  ls -la "$INITRD_DIR" | head -n 20
+  # Check if busybox exists in begonia's initramfs (may be in usr/bin/busybox or bin/busybox or sbin/)
+  BB="$(find "$INITRD_DIR" -name 'busybox' -type f | head -n 1 || true)"
+  # Build a guaranteed working arm64 static busybox /init inside our initramfs
+  # (keeps begonia's early kernel modules if present in unpacked ramdisk)
+  mkdir -p "$INITRD_DIR/bin" "$INITRD_DIR/sbin" "$INITRD_DIR/proc" "$INITRD_DIR/sys" "$INITRD_DIR/dev" "$INITRD_DIR/run" "$INITRD_DIR/newroot"
+  if [ -z "$BB" ]; then
+    log "No busybox in begonia initramfs (likely systemd initrd) — installing static arm64 busybox"
+    curl -sSL -f -o "$INITRD_DIR/bin/busybox" \
+      "https://busybox.net/downloads/binaries/1.35.0-aarch64-linux-musl/busybox"
+    chmod 755 "$INITRD_DIR/bin/busybox"
+    for applet in sh mount umount switch_root mkdir sleep ls cat grep blkid seq rm ln cp modprobe insmod dmesg mknod; do
+      ln -sf busybox "$INITRD_DIR/bin/$applet"
+    done
+  fi
+  if true; then
+    log "Patching /init for Wild OS Mobile (LABEL=wildos-root)"
     cat > "$INITRD_DIR/init" <<'INITEOF'
 #!/bin/sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin

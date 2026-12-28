@@ -33,7 +33,9 @@ jobs:
             gzip \
             xz-utils \
             zstd \
+            lz4 \
             unzip \
+            git \
             curl \
             python3 \
             file
