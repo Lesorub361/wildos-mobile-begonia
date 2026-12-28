@@ -214,7 +214,18 @@ if [ -d "$BEG_ROOT/usr/share/alsa/ucm2/MediaTek" ]; then
   log "Copied MediaTek ALSA UCM2 audio configs"
 fi
 
-# Extract static busybox or grab aarch64 busybox-static for our clean initramfs
+# Extract Alpine arm64 busybox + musl loader for our clean initramfs (zero external downloads!)
+mkdir -p "$WORK/beg_busybox/bin" "$WORK/beg_busybox/lib"
+if [ -f "$BEG_ROOT/bin/busybox" ]; then
+  cp -a "$BEG_ROOT/bin/busybox" "$WORK/beg_busybox/bin/busybox"
+elif [ -f "$BEG_ROOT/usr/bin/busybox" ]; then
+  cp -a "$BEG_ROOT/usr/bin/busybox" "$WORK/beg_busybox/bin/busybox"
+fi
+cp -a "$BEG_ROOT"/lib/ld-musl-aarch64.so* "$WORK/beg_busybox/lib/" 2>/dev/null || true
+cp -a "$BEG_ROOT"/usr/lib/ld-musl-aarch64.so* "$WORK/beg_busybox/lib/" 2>/dev/null || true
+ls -la "$WORK/beg_busybox/bin" "$WORK/beg_busybox/lib" || true
+
+# Copy modules backup
 cp -a "$BEG_ROOT/usr/lib/modules" "$WORK/beg_modules" 2>/dev/null || cp -a "$BEG_ROOT/lib/modules" "$WORK/beg_modules"
 
 sudo umount "$WORK/mnt_beg"
@@ -327,13 +338,18 @@ for panel in csot tianma; do
   # (keeps begonia's early kernel modules if present in unpacked ramdisk)
   mkdir -p "$INITRD_DIR/bin" "$INITRD_DIR/sbin" "$INITRD_DIR/proc" "$INITRD_DIR/sys" "$INITRD_DIR/dev" "$INITRD_DIR/run" "$INITRD_DIR/newroot"
   if [ -z "$BB" ]; then
-    log "No busybox in begonia initramfs (likely systemd initrd) — installing static arm64 busybox"
-    curl -sSL -f -o "$INITRD_DIR/bin/busybox" \
-      "https://busybox.net/downloads/binaries/1.35.0-aarch64-linux-musl/busybox"
+    log "No busybox in begonia initramfs — copying arm64 busybox + musl loader harvested from begonia rootfs"
+    cp -a "$WORK/beg_busybox/bin/busybox" "$INITRD_DIR/bin/busybox"
+    cp -a "$WORK/beg_busybox/lib/." "$INITRD_DIR/lib/"
     chmod 755 "$INITRD_DIR/bin/busybox"
     for applet in sh mount umount switch_root mkdir sleep ls cat grep blkid seq rm ln cp modprobe insmod dmesg mknod; do
       ln -sf busybox "$INITRD_DIR/bin/$applet"
     done
+    # Copy essential storage/fs modules into initramfs so LABEL=wildos-root is always visible
+    if [ -d "$WORK/beg_modules" ]; then
+      mkdir -p "$INITRD_DIR/lib/modules"
+      cp -a "$WORK/beg_modules/." "$INITRD_DIR/lib/modules/"
+    fi
   fi
   if true; then
     log "Patching /init for Wild OS Mobile (LABEL=wildos-root)"
