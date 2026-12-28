@@ -271,6 +271,47 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/mediatek-wifi.service"
 fi
 
+# Debug & bring-up: disable firewall, Plymouth splash, and enable SSH/getty
+log "Configuring verbose boot, disabling firewall & Plymouth, enabling SSH/getty"
+for svc in \
+  nftables.service \
+  ufw.service \
+  firewalld.service \
+  plymouth-start.service \
+  plymouth-quit.service \
+  plymouth-quit-wait.service \
+  plymouth-read-write.service \
+  plymouth-switch-root.service
+do
+  rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/$svc" \
+        "$ROOTFS/etc/systemd/system/sysinit.target.wants/$svc" \
+        "$ROOTFS/etc/systemd/system/local-fs.target.wants/$svc" || true
+  ln -sf /dev/null "$ROOTFS/etc/systemd/system/$svc" 2>/dev/null || true
+done
+
+# Enable SSH if present, allow root login, and set root password to 00000000
+if [ -f "$ROOTFS/usr/lib/systemd/system/ssh.service" ] || [ -f "$ROOTFS/lib/systemd/system/ssh.service" ]; then
+  mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+  ln -sf /usr/lib/systemd/system/ssh.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/ssh.service"
+fi
+if [ -d "$ROOTFS/etc/ssh" ]; then
+  mkdir -p "$ROOTFS/etc/ssh/sshd_config.d"
+  cat > "$ROOTFS/etc/ssh/sshd_config.d/99-begonia-debug.conf" <<'EOF'
+PermitRootLogin yes
+PasswordAuthentication yes
+EOF
+fi
+if [ -f "$ROOTFS/etc/shadow" ]; then
+  ROOT_HASH="$(openssl passwd -6 00000000)"
+  sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" "$ROOTFS/etc/shadow" || true
+fi
+
+# Ensure tty1 getty is available as fallback console
+if [ -f "$ROOTFS/usr/lib/systemd/system/getty@.service" ]; then
+  mkdir -p "$ROOTFS/etc/systemd/system/getty.target.wants"
+  ln -sf /usr/lib/systemd/system/getty@.service "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"
+fi
+
 # Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
 UUID=33326f8b-39f7-4b66-9474-c7da21dc1297 / ext4 defaults,noatime,errors=remount-ro 0 1
@@ -343,8 +384,34 @@ sudo losetup -d "$VERIFY_LOOP"
 log "Converting GPT userdata disk image to Android sparse format"
 img2simg "$DISK_IMG" "$OUT/begonia-wildos-rootfs.img"
 
-# Ship the UNMODIFIED, proven begonia-linux v0.2.1 boot images (panel confirmed CSOT!)
-cp "$WORK/begonia/begonia-csot-boot.img" "$OUT/begonia-wildos-csot-boot.img"
+# Repack the UNMODIFIED begonia-linux v0.2.1 CSOT boot.img (exact same kernel,
+# original ramdisk, dtb, recovery_dtbo, header v2 & offsets) with ONLY the
+# cmdline changed to verbose (no quiet/splash/plymouth) so live systemd output
+# shows straight on the screen!
+log "Repacking begonia CSOT boot.img with verbose cmdline (keeping original ramdisk intact)"
+rm -rf "$WORK/unpack_csot"
+mkdir -p "$WORK/unpack_csot"
+python3 "$WORK/mkbootimg/unpack_bootimg.py" \
+  --boot_img "$WORK/begonia/begonia-csot-boot.img" \
+  --out "$WORK/unpack_csot" > "$WORK/unpack_csot/info.txt"
+
+VERBOSE_CMDLINE="bootopt=64S3,32N2,64N2 fbcon=font:TER16x32 consoleblank=0 mem_sleep_default=s2idle loglevel=7 systemd.show_status=1 pmos_boot_uuid=030944d3-5323-486a-9593-f3c894b592a7 pmos_root_uuid=33326f8b-39f7-4b66-9474-c7da21dc1297 pmos_rootfsopts=defaults"
+python3 "$WORK/mkbootimg/mkbootimg.py" \
+  --header_version 2 \
+  --base 0x40078000 \
+  --kernel_offset 0x00008000 \
+  --ramdisk_offset 0x07c08000 \
+  --second_offset 0xbff88000 \
+  --tags_offset 0x0bc08000 \
+  --dtb_offset 0x0bc08000 \
+  --pagesize 2048 \
+  --kernel "$WORK/unpack_csot/kernel" \
+  --ramdisk "$WORK/unpack_csot/ramdisk" \
+  --dtb "$WORK/unpack_csot/dtb" \
+  --recovery_dtbo "$WORK/unpack_csot/recovery_dtbo" \
+  --cmdline "$VERBOSE_CMDLINE" \
+  --output "$OUT/begonia-wildos-csot-boot.img"
+
 cp "$WORK/begonia/begonia-tianma-boot.img" "$OUT/begonia-wildos-tianma-boot.img"
 cp "$WORK/begonia/vbmeta-disabled.img" "$OUT/vbmeta-disabled.img"
 
