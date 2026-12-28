@@ -149,12 +149,14 @@ LOOP_DEV=""
 if sudo mount -o loop,ro "$RAW_BEG" "$WORK/mnt_beg" 2>/dev/null; then
   BEG_ROOT="$WORK/mnt_beg"
 else
-  LOOP_DEV="$(sudo losetup -fP --show "$RAW_BEG")"
-  log "Attached begonia disk image to $LOOP_DEV"
-  lsblk "$LOOP_DEV" || true
-  # Mount the largest ext4 partition (root)
+  LOOP_DEV="$(sudo losetup -fP --sector-size 4096 --show "$RAW_BEG" 2>/dev/null || sudo losetup -fP --show "$RAW_BEG")"
+  sudo partprobe "$LOOP_DEV" 2>/dev/null || true
+  sleep 1
+  log "Attached begonia disk image to $LOOP_DEV (file: $(file -b "$RAW_BEG"))"
+  lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL "$LOOP_DEV" || true
+  # Mount the root ext4 partition (largest/last partition containing lib/modules)
   ROOT_PART=""
-  for p in "${LOOP_DEV}"p2 "${LOOP_DEV}"p1; do
+  for p in "${LOOP_DEV}"p2 "${LOOP_DEV}"p3 "${LOOP_DEV}"p1; do
     if [ -b "$p" ] && sudo mount -o ro "$p" "$WORK/mnt_beg" 2>/dev/null; then
       if [ -d "$WORK/mnt_beg/lib/modules" ] || [ -d "$WORK/mnt_beg/usr/lib/modules" ]; then
         ROOT_PART="$p"
@@ -164,6 +166,10 @@ else
     fi
   done
   if [ -z "$ROOT_PART" ]; then
+    log "Trying sector-size 512 fallback with fdisk inspection"
+    sudo losetup -d "$LOOP_DEV" || true
+    LOOP_DEV="$(sudo losetup -fP --show "$RAW_BEG")"
+    sudo fdisk -l "$LOOP_DEV" || true
     echo "ERROR: Could not find begonia root partition!"
     exit 1
   fi
