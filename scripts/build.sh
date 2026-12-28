@@ -37,39 +37,66 @@ unzip -q -o "$WORK/wildos/${WILDOS_ZIP}" -d "$WORK/wildos/extracted"
 log "Contents of Wild OS Mobile zip:"
 ls -lhR "$WORK/wildos/extracted"
 
-# Find system image inside Wild OS zip
-SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' \) | head -n 1)"
+# Find system image inside Wild OS zip (oriole packs it in userdata.img, fajita in system*.img)
+SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' -o -name 'userdata.img' \) | head -n 1)"
 if [ -z "$SYS_IMG" ]; then
-  echo "ERROR: Could not find system image in Wild OS zip!"
+  echo "ERROR: Could not find system or userdata image in Wild OS zip!"
   exit 1
 fi
-log "Found Wild OS system image: $SYS_IMG"
+log "Found Wild OS image: $SYS_IMG"
+file "$SYS_IMG" || true
 
 # Convert sparse image if needed
 RAW_SYS="$WORK/wildos/system.raw"
 if file "$SYS_IMG" | grep -qi "Android sparse image"; then
-  log "Converting sparse system image to raw"
+  log "Converting sparse image to raw"
   simg2img "$SYS_IMG" "$RAW_SYS"
 else
   cp "$SYS_IMG" "$RAW_SYS"
 fi
+file "$RAW_SYS" || true
 
-# Extract erofs filesystem
+# Extract filesystem (supports direct EROFS, direct ext4, or GPT disk image containing EROFS/ext4)
 ROOTFS="$WORK/rootfs"
 rm -rf "$ROOTFS"
-mkdir -p "$ROOTFS"
-log "Extracting Wild OS Mobile system filesystem (erofs)"
+mkdir -p "$ROOTFS" "$WORK/mnt_sys"
+log "Extracting Wild OS Mobile filesystem"
 if file "$RAW_SYS" | grep -qi "EROFS"; then
   fsck.erofs --extract="$ROOTFS" "$RAW_SYS"
+elif sudo mount -o loop,ro "$RAW_SYS" "$WORK/mnt_sys" 2>/dev/null; then
+  sudo cp -a "$WORK/mnt_sys/." "$ROOTFS/"
+  sudo umount "$WORK/mnt_sys"
 else
-  # Might have a dm-verity footer or be ext4
-  mkdir -p "$WORK/mnt_sys"
-  if sudo mount -o loop,ro "$RAW_SYS" "$WORK/mnt_sys" 2>/dev/null; then
-    sudo cp -a "$WORK/mnt_sys/." "$ROOTFS/"
-    sudo umount "$WORK/mnt_sys"
+  # Might be a GPT/MBR disk image or EROFS with trailing dm-verity hash tree
+  if fsck.erofs --extract="$ROOTFS" "$RAW_SYS" 2>/dev/null; then
+    log "Extracted EROFS directly (with trailing metadata)"
   else
-    log "Trying fsck.erofs directly (ignoring trailing verity tree)"
-    fsck.erofs --extract="$ROOTFS" "$RAW_SYS"
+    log "Trying as partitioned disk image via losetup"
+    SYS_LOOP="$(sudo losetup -fP --show "$RAW_SYS")"
+    lsblk -o NAME,SIZE,FSTYPE,LABEL,PARTLABEL "$SYS_LOOP" || true
+    mkdir -p "$WORK/mnt_sys"
+    EXTRACTED=0
+    for p in "${SYS_LOOP}"p*; do
+      [ -b "$p" ] || continue
+      if file -s "$p" | grep -qi "EROFS"; then
+        log "Extracting EROFS from $p"
+        fsck.erofs --extract="$ROOTFS" "$p"
+        EXTRACTED=1
+        break
+      elif sudo mount -o ro "$p" "$WORK/mnt_sys" 2>/dev/null; then
+        log "Copying mounted filesystem from $p"
+        ls -la "$WORK/mnt_sys"
+        sudo cp -a "$WORK/mnt_sys/." "$ROOTFS/"
+        sudo umount "$WORK/mnt_sys"
+        EXTRACTED=1
+        break
+      fi
+    done
+    sudo losetup -d "$SYS_LOOP"
+    if [ "$EXTRACTED" -ne 1 ]; then
+      echo "ERROR: Could not extract filesystem from $RAW_SYS"
+      exit 1
+    fi
   fi
 fi
 
