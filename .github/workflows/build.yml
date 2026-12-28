@@ -1,0 +1,72 @@
+name: Build Wild OS Mobile for Redmi Note 8 Pro (begonia)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            erofs-utils \
+            android-sdk-libsparse-utils \
+            e2fsprogs \
+            cpio \
+            gzip \
+            xz-utils \
+            zstd \
+            unzip \
+            curl \
+            python3 \
+            file
+
+      - name: Build Wild OS Mobile images for begonia
+        run: |
+          chmod +x scripts/build.sh
+          sudo bash scripts/build.sh
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wildos-mobile-begonia-images
+          path: out/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.0-alpha-${{ github.run_number }}
+          name: "Wild OS Mobile (begonia) v0.1.0-alpha-${{ github.run_number }}"
+          body: |
+            Experimental build of **Wild OS Mobile Alpha 5** (`v2026.12.25.1643`) paired with mainline Linux 7.4 kernel & firmware from **eyesblue/begonia-linux** (`v0.2.1`) for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
+
+            Flash instructions:
+            ```sh
+            sha256sum -c SHA256SUMS
+            fastboot flash vbmeta vbmeta-disabled.img
+            fastboot flash boot begonia-wildos-csot-boot.img
+            fastboot erase userdata
+            fastboot flash userdata begonia-wildos-rootfs.img
+            fastboot reboot
+            ```
+            (If screen stays black, flash `begonia-wildos-tianma-boot.img` instead.)
+          files: out/*
+          prerelease: true
