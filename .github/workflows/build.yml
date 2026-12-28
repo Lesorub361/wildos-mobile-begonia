@@ -29,6 +29,8 @@ jobs:
             erofs-utils \
             android-sdk-libsparse-utils \
             e2fsprogs \
+            fdisk \
+            parted \
             cpio \
             gzip \
             xz-utils \

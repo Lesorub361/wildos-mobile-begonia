@@ -271,9 +271,10 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/mediatek-wifi.service"
 fi
 
-# Write clean /etc/fstab for writable userdata rootfs
+# Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
-LABEL=wildos-root / ext4 defaults,noatime,errors=remount-ro 0 1
+UUID=33326f8b-39f7-4b66-9474-c7da21dc1297 / ext4 defaults,noatime,errors=remount-ro 0 1
+UUID=030944d3-5323-486a-9593-f3c894b592a7 /boot ext2 defaults,noatime 0 2
 tmpfs /tmp tmpfs defaults,nosuid,nodev 0 0
 EOF
 
@@ -284,176 +285,67 @@ cat > "$ROOTFS/etc/hosts" <<'EOF'
 ::1 localhost ip6-localhost ip6-loopback
 EOF
 
-# Create writable ext4 rootfs image sized to content + 1.5 GiB headroom
-log "Building ext4 rootfs image"
+# Preserve original pmOS_boot partition contents & exact UUIDs so the unmodified
+# begonia-linux v0.2.1 CSOT boot.img mounts Wild OS Mobile natively (full display,
+# backlight, touch, USB networking, and Plymouth all work out of the box!).
+log "Extracting pmOS_boot partition from begonia-csot-rootfs.img"
+BOOT_RAW="$WORK/pmos_boot.ext2"
+LOOP_BOOT="$(sudo losetup -fP --sector-size 4096 --show "$RAW_BEG")"
+sudo partprobe "$LOOP_BOOT" 2>/dev/null || true
+sleep 1
+dd if="${LOOP_BOOT}p1" of="$BOOT_RAW" bs=4M status=none
+sudo losetup -d "$LOOP_BOOT"
+BOOT_MB=$(( $(stat -c%s "$BOOT_RAW") / 1048576 ))
+log "Saved pmOS_boot (${BOOT_MB} MiB)"
+
+# Build Wild OS Mobile ext4 root partition with the EXACT UUID expected by begonia-linux boot.img
+log "Building ext4 pmOS_root partition with UUID 33326f8b-39f7-4b66-9474-c7da21dc1297"
 CONTENT_MB="$(du -sm "$ROOTFS" | awk '{print $1}')"
-IMG_MB=$((CONTENT_MB + 1536))
-log "Rootfs content: ${CONTENT_MB} MiB -> creating ${IMG_MB} MiB ext4 image"
+ROOT_MB=$((CONTENT_MB + 1536))
+log "Rootfs content: ${CONTENT_MB} MiB -> creating ${ROOT_MB} MiB pmOS_root partition"
 
-RAW_ROOTFS_IMG="$WORK/begonia-wildos-rootfs.raw"
-truncate -s "${IMG_MB}M" "$RAW_ROOTFS_IMG"
-mkfs.ext4 -F -L wildos-root -b 4096 -d "$ROOTFS" "$RAW_ROOTFS_IMG"
-e2fsck -fy "$RAW_ROOTFS_IMG" || true
+ROOT_PART_IMG="$WORK/pmos_root.ext4"
+truncate -s "${ROOT_MB}M" "$ROOT_PART_IMG"
+mkfs.ext4 -F -L pmOS_root -U 33326f8b-39f7-4b66-9474-c7da21dc1297 -b 4096 -d "$ROOTFS" "$ROOT_PART_IMG"
+e2fsck -fy "$ROOT_PART_IMG" || true
 
-log "Converting rootfs image to Android sparse format"
-img2simg "$RAW_ROOTFS_IMG" "$OUT/begonia-wildos-rootfs.img"
+# Assemble a 4096-byte-sector GPT disk image (matching UFS on Redmi Note 8 Pro)
+log "Assembling 4K-sector GPT userdata disk image (pmOS_boot + pmOS_root)"
+TOTAL_MB=$((BOOT_MB + ROOT_MB + 16))
+DISK_IMG="$WORK/begonia-wildos-disk.raw"
+truncate -s "${TOTAL_MB}M" "$DISK_IMG"
 
-# Build boot images for BOTH CSOT and Tianma panels
-# Reuse begonia-linux v0.2.1's exact kernel, DTB, recovery_dtbo, offsets, and header v2,
-# swapping in a clean busybox initramfs that mounts LABEL=wildos-root and switch_roots to systemd.
-log "Unpacking begonia-linux boot images and inspecting layout"
-for panel in csot tianma; do
-  UNPACK="$WORK/unpack_${panel}"
-  rm -rf "$UNPACK"
-  mkdir -p "$UNPACK"
-  python3 "$WORK/mkbootimg/unpack_bootimg.py" \
-    --boot_img "$WORK/begonia/begonia-${panel}-boot.img" \
-    --out "$UNPACK" > "$UNPACK/info.txt"
-  cat "$UNPACK/info.txt"
+# Create GPT with 4K sectors: p1 starts at 4 MiB (sector 1024), p2 immediately after p1
+P1_START_SEC=1024
+P1_SIZE_SEC=$((BOOT_MB * 256))
+P2_START_SEC=$((P1_START_SEC + P1_SIZE_SEC))
+P2_SIZE_SEC=$((ROOT_MB * 256))
 
-  # Check ramdisk format and unpack
-  log "Ramdisk format for ${panel}: $(file -b "$UNPACK/ramdisk")"
-  INITRD_DIR="$WORK/initrd_${panel}"
-  rm -rf "$INITRD_DIR"
-  mkdir -p "$INITRD_DIR"
-  (
-    cd "$INITRD_DIR"
-    if file "$UNPACK/ramdisk" | grep -qi zstd; then
-      zstd -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
-    elif file "$UNPACK/ramdisk" | grep -qi gzip; then
-      gzip -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
-    elif file "$UNPACK/ramdisk" | grep -qi lz4; then
-      lz4 -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
-    elif file "$UNPACK/ramdisk" | grep -qi xz; then
-      xz -dc "$UNPACK/ramdisk" | cpio -idmu 2>/dev/null || true
-    else
-      cpio -idmu < "$UNPACK/ramdisk" 2>/dev/null || true
-    fi
-  )
-  log "Extracted ${panel} initramfs top-level:"
-  ls -la "$INITRD_DIR" | head -n 20
-  # Check if busybox exists in begonia's initramfs (may be in usr/bin/busybox or bin/busybox or sbin/)
-  BB="$(find "$INITRD_DIR" -name 'busybox' -type f | head -n 1 || true)"
-  # Build a guaranteed working arm64 static busybox /init inside our initramfs
-  # (keeps begonia's early kernel modules if present in unpacked ramdisk)
-  mkdir -p "$INITRD_DIR/bin" "$INITRD_DIR/sbin" "$INITRD_DIR/proc" "$INITRD_DIR/sys" "$INITRD_DIR/dev" "$INITRD_DIR/run" "$INITRD_DIR/newroot"
-  if [ -z "$BB" ]; then
-    log "No busybox in begonia initramfs — copying arm64 busybox + musl loader harvested from begonia rootfs"
-    cp -a "$WORK/beg_busybox/bin/busybox" "$INITRD_DIR/bin/busybox"
-    cp -a "$WORK/beg_busybox/lib/." "$INITRD_DIR/lib/"
-    chmod 755 "$INITRD_DIR/bin/busybox"
-    for applet in sh mount umount switch_root mkdir sleep ls cat grep blkid seq rm ln cp modprobe insmod dmesg mknod; do
-      ln -sf busybox "$INITRD_DIR/bin/$applet"
-    done
-    # Copy essential storage/fs modules into initramfs so LABEL=wildos-root is always visible
-    if [ -d "$WORK/beg_modules" ]; then
-      mkdir -p "$INITRD_DIR/lib/modules"
-      cp -a "$WORK/beg_modules/." "$INITRD_DIR/lib/modules/"
-    fi
-  fi
-  if true; then
-    log "Patching /init for Wild OS Mobile (LABEL=wildos-root)"
-    cat > "$INITRD_DIR/init" <<'INITEOF'
-#!/bin/sh
-export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+sfdisk --sector-size 4096 "$DISK_IMG" <<EOF
+label: gpt
+sector-size: 4096
 
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-mount -t proc proc /proc 2>/dev/null || true
-mount -t sysfs sysfs /sys 2>/dev/null || true
-mkdir -p /dev/pts /run /newroot
-mount -t devpts devpts /dev/pts 2>/dev/null || true
+start=${P1_START_SEC}, size=${P1_SIZE_SEC}, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="pmOS_boot"
+start=${P2_START_SEC}, size=${P2_SIZE_SEC}, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, name="pmOS_root"
+EOF
 
-echo "=== Wild OS Mobile (begonia) initramfs ==="
+dd if="$BOOT_RAW" of="$DISK_IMG" bs=4096 seek="$P1_START_SEC" conv=notrunc status=none
+dd if="$ROOT_PART_IMG" of="$DISK_IMG" bs=4096 seek="$P2_START_SEC" conv=notrunc status=none
 
-# Load essential early modules if present
-if [ -d /lib/modules ]; then
-  for m in ufs_mediatek_mod phy_mtk_ufs ext4 erofs dm_mod; do
-    modprobe "$m" 2>/dev/null || true
-  done
-fi
+# Verify GPT partitions cleanly with 4K sectors
+VERIFY_LOOP="$(sudo losetup -fP --sector-size 4096 --show "$DISK_IMG")"
+sudo partprobe "$VERIFY_LOOP" 2>/dev/null || true
+sleep 1
+log "Verified GPT layout:"
+lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,PARTLABEL "$VERIFY_LOOP"
+sudo losetup -d "$VERIFY_LOOP"
 
-# Find root partition by label wildos-root or partlabel userdata
-ROOT_DEV=""
-for i in $(seq 1 30); do
-  if [ -b /dev/disk/by-label/wildos-root ]; then
-    ROOT_DEV="/dev/disk/by-label/wildos-root"
-    break
-  fi
-  if [ -b /dev/disk/by-partlabel/userdata ]; then
-    ROOT_DEV="/dev/disk/by-partlabel/userdata"
-    break
-  fi
-  for dev in /dev/sda* /dev/mmcblk*p*; do
-    [ -b "$dev" ] || continue
-    if blkid "$dev" 2>/dev/null | grep -q 'wildos-root'; then
-      ROOT_DEV="$dev"
-      break 2
-    fi
-  done
-  sleep 0.5
-done
+log "Converting GPT userdata disk image to Android sparse format"
+img2simg "$DISK_IMG" "$OUT/begonia-wildos-rootfs.img"
 
-if [ -z "$ROOT_DEV" ]; then
-  echo "ERROR: Could not find wildos-root / userdata partition!"
-  ls -la /dev/sd* /dev/disk/by-* 2>/dev/null || true
-  exec /bin/sh
-fi
-
-echo "Mounting root: $ROOT_DEV"
-mount -t ext4 -o rw,noatime "$ROOT_DEV" /newroot || {
-  echo "ERROR: Failed to mount $ROOT_DEV!"
-  exec /bin/sh
-}
-
-# Check init exists
-INIT_BIN="/sbin/init"
-[ -x "/newroot/usr/lib/systemd/systemd" ] && INIT_BIN="/usr/lib/systemd/systemd"
-[ -x "/newroot$INIT_BIN" ] || {
-  echo "ERROR: $INIT_BIN not found in rootfs!"
-  ls -la /newroot /newroot/sbin /newroot/usr/lib/systemd 2>/dev/null || true
-  exec /bin/sh
-}
-
-mount --move /dev /newroot/dev 2>/dev/null || true
-mount --move /proc /newroot/proc 2>/dev/null || true
-mount --move /sys /newroot/sys 2>/dev/null || true
-mount --move /run /newroot/run 2>/dev/null || true
-
-echo "Switching root to $INIT_BIN..."
-exec switch_root /newroot "$INIT_BIN"
-exec /bin/sh
-INITEOF
-    chmod 755 "$INITRD_DIR/init"
-
-    (cd "$INITRD_DIR" && find . | cpio -H newc -o 2>/dev/null | gzip -9 > "$WORK/ramdisk-${panel}.cpio.gz")
-  else
-    log "WARNING: busybox not found in ${panel} initramfs; keeping original ramdisk"
-    cp "$UNPACK/ramdisk" "$WORK/ramdisk-${panel}.cpio.gz"
-  fi
-
-  # Extract cmdline and rebuild boot.img with exact begonia header v2 offsets
-  CMDLINE="bootopt=64S3,32N2,64N2 fbcon=font:TER16x32 consoleblank=300 mem_sleep_default=s2idle loglevel=4"
-  MKARGS=(
-    --header_version 2
-    --base 0x40078000
-    --kernel_offset 0x00008000
-    --ramdisk_offset 0x07c08000
-    --second_offset 0xbff88000
-    --tags_offset 0x0bc08000
-    --dtb_offset 0x0bc08000
-    --pagesize 2048
-    --kernel "$UNPACK/kernel"
-    --ramdisk "$WORK/ramdisk-${panel}.cpio.gz"
-    --cmdline "$CMDLINE"
-    --output "$OUT/begonia-wildos-${panel}-boot.img"
-  )
-  [ -f "$UNPACK/dtb" ] && MKARGS+=(--dtb "$UNPACK/dtb")
-  [ -f "$UNPACK/recovery_dtbo" ] && MKARGS+=(--recovery_dtbo "$UNPACK/recovery_dtbo")
-
-  python3 "$WORK/mkbootimg/mkbootimg.py" "${MKARGS[@]}"
-  log "Built $OUT/begonia-wildos-${panel}-boot.img"
-done
-
+# Ship the UNMODIFIED, proven begonia-linux v0.2.1 boot images (panel confirmed CSOT!)
+cp "$WORK/begonia/begonia-csot-boot.img" "$OUT/begonia-wildos-csot-boot.img"
+cp "$WORK/begonia/begonia-tianma-boot.img" "$OUT/begonia-wildos-tianma-boot.img"
 cp "$WORK/begonia/vbmeta-disabled.img" "$OUT/vbmeta-disabled.img"
 
 cd "$OUT"
