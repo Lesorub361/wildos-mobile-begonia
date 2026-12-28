@@ -15,7 +15,16 @@ WILDOS_URL="https://github.com/wildorigins/wildos-mobile/releases/download/${WIL
 log() { echo "===> $*"; }
 
 log "Checking system tools"
-which simg2img img2simg fsck.erofs mkfs.ext4 cpio gzip unzip curl python3 || true
+for tool in \
+  git curl unzip file simg2img img2simg fsck.erofs mkfs.ext4 e2fsck \
+  sfdisk fdisk losetup partprobe lsblk mount mountpoint sudo python3 \
+  ssh-keygen sha256sum
+do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "ERROR: Required tool '$tool' is not installed." >&2
+    exit 1
+  fi
+done
 
 log "Downloading AOSP mkbootimg tools"
 rm -rf "$WORK/mkbootimg"
@@ -37,9 +46,9 @@ log "Contents of Wild OS Mobile zip:"
 ls -lhR "$WORK/wildos/extracted"
 
 # Find system image inside Wild OS zip (prefer system*.img / *.erofs over userdata.img)
-SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' \) | head -n 1)"
+SYS_IMG="$(find "$WORK/wildos/extracted" -type f \( -name 'system*.img' -o -name '*.erofs' \) -print -quit)"
 if [ -z "$SYS_IMG" ]; then
-  SYS_IMG="$(find "$WORK/wildos/extracted" -type f -name 'userdata.img' | head -n 1)"
+  SYS_IMG="$(find "$WORK/wildos/extracted" -type f -name 'userdata.img' -print -quit)"
 fi
 if [ -z "$SYS_IMG" ]; then
   echo "ERROR: Could not find system or userdata image in Wild OS zip!"
@@ -239,6 +248,7 @@ cat > "$ROOTFS/etc/modules-load.d/begonia-wildos.conf" <<'EOF'
 panfrost
 novatek_nvt_ts_spi
 backlight_lm36274
+libcomposite
 EOF
 
 # Disable Pixel/Qualcomm/verity/A-B services that would hang on begonia
@@ -264,6 +274,66 @@ do
         "$ROOTFS/etc/systemd/system/local-fs.target.wants/$svc" || true
 done
 
+# The upstream USB helper is installed without its executable bit, although
+# systemd runs it directly. Wait for configfs and the begonia UDC before launch.
+LINK_USB_HELPER="$ROOTFS/usr/libexec/wildos/wildos-link-usb"
+LINK_USB_UNIT="$ROOTFS/usr/lib/systemd/system/wildos-link-usb.service"
+if [ ! -f "$LINK_USB_HELPER" ] || [ ! -f "$LINK_USB_UNIT" ]; then
+  echo "ERROR: Wild OS USB link helper or service is missing from the rootfs." >&2
+  exit 1
+fi
+chmod 0755 "$LINK_USB_HELPER"
+cat > "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia" <<'EOF'
+#!/bin/sh
+set -eu
+
+CONFIGFS=/sys/kernel/config
+configfs_wait_logged=0
+while ! mountpoint -q "$CONFIGFS"; do
+    if ! mount -t configfs configfs "$CONFIGFS" 2>/dev/null; then
+        if [ "$configfs_wait_logged" -eq 0 ]; then
+            echo "wildos-link-usb: waiting for configfs" >&2
+            configfs_wait_logged=1
+        fi
+        sleep 1
+    fi
+done
+
+gadget_wait_logged=0
+while [ ! -d "$CONFIGFS/usb_gadget" ]; do
+    if [ "$gadget_wait_logged" -eq 0 ]; then
+        echo "wildos-link-usb: waiting for configfs USB gadget support" >&2
+        gadget_wait_logged=1
+    fi
+    sleep 1
+done
+
+udc_wait_logged=0
+while :; do
+    for controller in /sys/class/udc/*; do
+        if [ -e "$controller" ]; then
+            exec /usr/libexec/wildos/wildos-link-usb "$@"
+        fi
+    done
+    if [ "$udc_wait_logged" -eq 0 ]; then
+        echo "wildos-link-usb: waiting for USB device controller" >&2
+        udc_wait_logged=1
+    fi
+    sleep 1
+done
+EOF
+chmod 0755 "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia"
+mkdir -p "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d"
+cat > "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d/begonia.conf" <<'EOF'
+[Unit]
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=
+ExecStart=/usr/libexec/wildos/wildos-link-usb-begonia
+RestartSec=30s
+EOF
+
 # Enable mediatek-wifi if copied
 if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
@@ -271,7 +341,7 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/mediatek-wifi.service"
 fi
 
-# Debug & bring-up: disable firewall, Plymouth splash, and enable SSH/getty
+# Debug & bring-up: disable firewall and Plymouth, and enable SSH/getty
 log "Configuring verbose boot, disabling firewall & Plymouth, enabling SSH/getty"
 for svc in \
   nftables.service \
@@ -289,7 +359,7 @@ do
   ln -sf /dev/null "$ROOTFS/etc/systemd/system/$svc" 2>/dev/null || true
 done
 
-# Enable SSH if present, allow root login, and set root password to 00000000
+# Enable SSH with public-key-only root access.
 if [ -f "$ROOTFS/usr/lib/systemd/system/ssh.service" ] || [ -f "$ROOTFS/lib/systemd/system/ssh.service" ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
   ln -sf /usr/lib/systemd/system/ssh.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/ssh.service"
@@ -297,13 +367,33 @@ fi
 if [ -d "$ROOTFS/etc/ssh" ]; then
   mkdir -p "$ROOTFS/etc/ssh/sshd_config.d"
   cat > "$ROOTFS/etc/ssh/sshd_config.d/99-begonia-debug.conf" <<'EOF'
-PermitRootLogin yes
-PasswordAuthentication yes
+PermitRootLogin prohibit-password
+PasswordAuthentication no
 EOF
 fi
-if [ -f "$ROOTFS/etc/shadow" ]; then
-  ROOT_HASH="$(openssl passwd -6 00000000)"
-  sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" "$ROOTFS/etc/shadow" || true
+if [ -n "${WILDOS_SSH_PUBLIC_KEY:-}" ]; then
+  case "$WILDOS_SSH_PUBLIC_KEY" in
+    *$'\n'*|*$'\r'*)
+      echo "ERROR: WILDOS_SSH_PUBLIC_KEY must contain exactly one public-key line." >&2
+      exit 1
+      ;;
+    ssh-ed25519\ *|ecdsa-sha2-nistp256\ *|sk-ssh-ed25519@openssh.com\ *|sk-ecdsa-sha2-nistp256@openssh.com\ *|ssh-rsa\ *)
+      ;;
+    *)
+      echo "ERROR: WILDOS_SSH_PUBLIC_KEY must be an OpenSSH public key." >&2
+      exit 1
+      ;;
+  esac
+  printf '%s\n' "$WILDOS_SSH_PUBLIC_KEY" > "$WORK/wildos-ssh-key.pub"
+  if ! ssh-keygen -lf "$WORK/wildos-ssh-key.pub" >/dev/null 2>&1; then
+    echo "ERROR: WILDOS_SSH_PUBLIC_KEY is not a valid public key." >&2
+    exit 1
+  fi
+  install -d -m 0700 "$ROOTFS/root/.ssh"
+  install -m 0600 "$WORK/wildos-ssh-key.pub" "$ROOTFS/root/.ssh/authorized_keys"
+  log "Installed the provided SSH public key for root"
+else
+  log "No SSH public key supplied; SSH is enabled but root login is not provisioned"
 fi
 
 # Ensure tty1 getty is available as fallback console
