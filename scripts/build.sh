@@ -402,6 +402,8 @@ fi
 if [ -f "$ROOTFS/etc/shadow" ]; then
   ROOT_HASH="$(openssl passwd -6 00000000)"
   sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" "$ROOTFS/etc/shadow" || true
+  WILD_HASH="$(openssl passwd -6 0000)"
+  sed -i "s|^wild:[^:]*:|wild:${WILD_HASH}:|" "$ROOTFS/etc/shadow" || true
   chown root:shadow "$ROOTFS/etc/shadow" 2>/dev/null || true
   chmod 0640 "$ROOTFS/etc/shadow" 2>/dev/null || true
 fi
