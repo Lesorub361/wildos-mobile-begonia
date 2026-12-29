@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
-"""Fix begonia split-Y touchscreen with ZERO double-click merge/unmerge.
+"""Begonia split-Y touchscreen daemon with unified slot continuity.
 
 Hardware/firmware behavior measured on /dev/input/event2 (1080x2340):
 1. Right half (x >= 550) reports inverted Y (2339 - y).
-2. A single finger touching the seam (x in [450..630]) splits into two slots:
-   left edge (~491) and right edge (~585). The second edge may arrive ~35ms
-   after the first, and one edge may lift ~36-54ms before the other.
+2. A single finger crossing x in [420..660] can split into two slots:
+   left edge (~491) and right edge (~585).
 
-Solution:
-- Track the seam finger as a single stable output slot (slot 0) and a single
-  stable tracking ID for its entire lifetime (arrive -> merge -> unmerge -> lift).
-- Never emit a second DOWN event when the second edge joins OR when one edge
-  lifts before the other.
+Unified fix:
+- Always map a single finger (anywhere on screen: left, seam, or right)
+  to output slot 0 with ONE stable tracking ID for its entire lifetime.
+- When two slots appear on opposite sides of the seam (|y1-y2| <= 260),
+  merge them into the midpoint on that same slot 0 and tracking ID.
+- Never swap slots when crossing x=420 or x=660.
+- Suppress quick bounce downs (< 250ms) at the same seam spot after a full lift.
 """
 import fcntl
 import glob
@@ -30,7 +31,6 @@ SEAM_L_LO, SEAM_L_HI = 420, 525
 SEAM_R_LO, SEAM_R_HI = 555, 660
 SEAM_MAX_DY = 260
 
-# Anti-bounce guard after a complete lift inside the seam
 BOUNCE_X_LO, BOUNCE_X_HI = 420, 660
 BOUNCE_SEC = 0.25
 BOUNCE_DX = 180
@@ -116,10 +116,6 @@ def emit(u, typ, code, val):
     os.write(u, struct.pack(EV_FMT, 0, 0, typ, code, val))
 
 
-def is_seam_x(x):
-    return SEAM_L_LO <= x <= SEAM_R_HI
-
-
 def main():
     dev_path = None
     for _ in range(30):
@@ -134,7 +130,7 @@ def main():
     fd = os.open(dev_path, os.O_RDONLY)
     fcntl.ioctl(fd, EVIOCGRAB, 1)
     u = setup_uinput()
-    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (single-tid seam engine ON)", flush=True)
+    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (unified slot-0 engine ON)", flush=True)
 
     cur_slot = 0
     raw_slots = {}   # slot -> {"tid", "x", "y", "prev_y", "active"}
@@ -142,9 +138,9 @@ def main():
     out_slot = -1
     next_tid = 1
     btn_touch_down = False
-    seam_tid = None  # stable tid for the single seam finger (slot 0)
-    seam_pos = None  # (x, y)
-    last_seam_up = None  # (ts, x, y)
+    primary_tid = None
+    primary_pos = None
+    last_seam_up = None
 
     def alloc_tid():
         nonlocal next_tid
@@ -158,7 +154,7 @@ def main():
         return raw_slots[s]
 
     def build_output():
-        nonlocal seam_tid, seam_pos, last_seam_up
+        nonlocal primary_tid, primary_pos, last_seam_up
         now = time.monotonic()
 
         active = []
@@ -169,52 +165,67 @@ def main():
             x = st["x"]
             y = fix_y(x, st["y"], st["prev_y"])
             st["prev_y"] = y
-            active.append((s, st["tid"], x, y))
+            active.append([s, st["tid"], x, y])
 
-        seam_members = []
-        other_members = []
-        for item in active:
-            _, _, x, y = item
-            if is_seam_x(x):
-                if seam_pos is None or abs(y - seam_pos[1]) <= SEAM_MAX_DY:
-                    seam_members.append(item)
-                else:
-                    other_members.append(item)
-            else:
-                other_members.append(item)
+        if not active:
+            if primary_tid is not None and primary_pos is not None:
+                if BOUNCE_X_LO <= primary_pos[0] <= BOUNCE_X_HI:
+                    last_seam_up = (now, primary_pos[0], primary_pos[1])
+            primary_tid = None
+            primary_pos = None
+            return {}
 
-        desired = {}
-        if seam_members:
-            avg_x = sum(m[2] for m in seam_members) // len(seam_members)
-            avg_y = sum(m[3] for m in seam_members) // len(seam_members)
-            # Suppress quick bounce after a full lift in the seam
-            if (
-                seam_tid is None
-                and last_seam_up is not None
-                and BOUNCE_X_LO <= avg_x <= BOUNCE_X_HI
-                and (now - last_seam_up[0]) <= BOUNCE_SEC
-                and abs(avg_x - last_seam_up[1]) <= BOUNCE_DX
-                and abs(avg_y - last_seam_up[2]) <= BOUNCE_DY
-            ):
-                pass
-            else:
-                if seam_tid is None:
-                    seam_tid = alloc_tid()
-                seam_pos = (avg_x, avg_y)
-                desired[0] = (seam_tid, avg_x, avg_y)
-        else:
-            if seam_tid is not None and seam_pos is not None:
-                last_seam_up = (now, seam_pos[0], seam_pos[1])
-            seam_tid = None
-            seam_pos = None
+        # Merge any seam-split pair into a single midpoint entry
+        merged = []
+        used = set()
+        for i in range(len(active)):
+            if i in used:
+                continue
+            s1, t1, x1, y1 = active[i]
+            matched = False
+            if SEAM_L_LO <= x1 <= SEAM_L_HI or SEAM_R_LO <= x1 <= SEAM_R_HI:
+                for j in range(i + 1, len(active)):
+                    if j in used:
+                        continue
+                    s2, t2, x2, y2 = active[j]
+                    opp = (
+                        (SEAM_L_LO <= x1 <= SEAM_L_HI and SEAM_R_LO <= x2 <= SEAM_R_HI)
+                        or (SEAM_R_LO <= x1 <= SEAM_R_HI and SEAM_L_LO <= x2 <= SEAM_L_HI)
+                    )
+                    if opp and abs(y1 - y2) <= SEAM_MAX_DY:
+                        merged.append((t1, (x1 + x2) // 2, (y1 + y2) // 2))
+                        used.add(i)
+                        used.add(j)
+                        matched = True
+                        break
+            if not matched:
+                merged.append((t1, x1, y1))
+                used.add(i)
 
-        # Place non-seam fingers on slots >= 1
-        next_out = 1
-        for _, tid, x, y in other_members:
-            while next_out in desired:
-                next_out += 1
-            desired[next_out] = (tid, x, y)
-            next_out += 1
+        # Pick the primary finger (closest to previous primary_pos if active)
+        if primary_pos is not None and len(merged) > 1:
+            px0, py0 = primary_pos
+            merged.sort(key=lambda m: (m[1] - px0) ** 2 + (m[2] - py0) ** 2)
+
+        _, px, py = merged[0]
+        if (
+            primary_tid is None
+            and last_seam_up is not None
+            and BOUNCE_X_LO <= px <= BOUNCE_X_HI
+            and (now - last_seam_up[0]) <= BOUNCE_SEC
+            and abs(px - last_seam_up[1]) <= BOUNCE_DX
+            and abs(py - last_seam_up[2]) <= BOUNCE_DY
+        ):
+            return {}
+
+        if primary_tid is None:
+            primary_tid = alloc_tid()
+        primary_pos = (px, py)
+
+        desired = {0: (primary_tid, px, py)}
+        # Additional truly separate fingers go on slots 1+
+        for idx, (tid, x, y) in enumerate(merged[1:], start=1):
+            desired[idx] = (tid, x, y)
         return desired
 
     try:
