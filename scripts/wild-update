@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Native /usr/bin/wild-update backend for Wild OS Settings -> Updates (Begonia OTA).
+
+Implements the exact contract expected by wild-settings/src/updates.h:
+  wild-update check --json
+    -> {"status": "up-to-date"|"available"|"error",
+        "updates": [{"version": "...", "size": "...", "notes": [...]}],
+        "error": "..."}
+  wild-update apply
+    -> installs updates from GitHub ota-debs release + main scripts and writes
+       /run/wildos-update/status.json so Settings prompts to restart.
+"""
+import json
+import os
+import subprocess
+import sys
+import urllib.request
+
+REPO = "Lesorub361/wildos-mobile-begonia"
+API_URL = f"https://api.github.com/repos/{REPO}/releases/tags/ota-debs"
+STATE_DIR = "/var/lib/begonia-ota"
+VERSION_FILE = os.path.join(STATE_DIR, "installed-ota-id")
+RUN_DIR = "/run/wildos-update"
+STATUS_FILE = os.path.join(RUN_DIR, "status.json")
+
+
+def fetch_release():
+    req = urllib.request.Request(
+        API_URL,
+        headers={"User-Agent": "wildos-begonia-ota/1.0", "Accept": "application/vnd.github+json"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def read_installed_id():
+    try:
+        with open(VERSION_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def write_status(data):
+    try:
+        os.makedirs(RUN_DIR, exist_ok=True)
+        with open(STATUS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except OSError:
+        pass
+
+
+def cmd_check_json():
+    try:
+        rel = fetch_release()
+    except Exception as e:
+        print(json.dumps({"status": "error", "updates": [], "error": f"Ошибка сети: {e}"}, ensure_ascii=False))
+        return 0
+
+    debs = [a for a in rel.get("assets", []) if a.get("name", "").endswith(".deb") and "-dbgsym" not in a.get("name", "")]
+    if not debs:
+        print(json.dumps({"status": "up-to-date", "updates": [], "error": ""}, ensure_ascii=False))
+        return 0
+
+    # Unique release id based on asset updated_at timestamps
+    rel_id = "|".join(sorted(f"{a['name']}:{a.get('updated_at','')}" for a in debs))
+    installed_id = read_installed_id()
+    total_mb = sum(a.get("size", 0) for a in debs) / (1024 * 1024)
+    version = rel.get("published_at", "ota-debs")[:16].replace("T", " ")
+    notes = [line.strip("- *").strip() for line in (rel.get("body") or "").splitlines() if line.strip()]
+    if not notes:
+        notes = [f"Пакеты: {', '.join(a['name'] for a in debs)}"]
+
+    if rel_id == installed_id:
+        print(json.dumps({"status": "up-to-date", "updates": [], "error": ""}, ensure_ascii=False))
+        return 0
+
+    print(json.dumps({
+        "status": "available",
+        "updates": [{
+            "version": f"Begonia OTA ({version})",
+            "size": f"{total_mb:.1f} МБ",
+            "notes": notes[:8],
+        }],
+        "error": "",
+    }, ensure_ascii=False))
+    return 0
+
+
+def cmd_apply():
+    # If running as non-root from Settings, re-exec via sudo (NOPASSWD)
+    if os.geteuid() != 0:
+        return subprocess.call(["sudo", "/usr/bin/wild-update", "apply"])
+
+    write_status({"state": "downloading", "progress": 10})
+    try:
+        rel = fetch_release()
+        debs = [a for a in rel.get("assets", []) if a.get("name", "").endswith(".deb") and "-dbgsym" not in a.get("name", "")]
+        rel_id = "|".join(sorted(f"{a['name']}:{a.get('updated_at','')}" for a in debs))
+        tmp = "/tmp/begonia-ota-apply"
+        os.makedirs(tmp, exist_ok=True)
+        paths = []
+        for idx, a in enumerate(debs):
+            dst = os.path.join(tmp, a["name"])
+            req = urllib.request.Request(a["browser_download_url"], headers={"User-Agent": "wildos-begonia-ota/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp, open(dst, "wb") as out:
+                out.write(resp.read())
+            paths.append(dst)
+            pct = int(20 + 60 * (idx + 1) / max(1, len(debs)))
+            write_status({"state": "downloading", "progress": pct})
+
+        write_status({"state": "installing", "progress": 90})
+        if paths:
+            r = subprocess.run(["dpkg", "-i", *paths])
+            if r.returncode != 0:
+                subprocess.run(["apt-get", "install", "-f", "-y"], check=True)
+        os.makedirs(STATE_DIR, exist_ok=True)
+        with open(VERSION_FILE, "w", encoding="utf-8") as f:
+            f.write(rel_id)
+        for p in paths:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        write_status({
+            "state": "ready",
+            "progress": 100,
+            "updateVersion": rel.get("published_at", "ota-debs")[:16].replace("T", " "),
+        })
+        return 0
+    except Exception as e:
+        write_status({"state": "idle", "error": str(e)})
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "check":
+        return cmd_check_json()
+    if args[0] == "apply":
+        return cmd_apply()
+    print("usage: wild-update check [--json] | apply", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

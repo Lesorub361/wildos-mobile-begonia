@@ -210,6 +210,32 @@ RU_MAP = {
     "Files": "Файлы",
     "Clock": "Часы",
     "Welcome": "Добро пожаловать",
+
+    # UpdatesPage.qml
+    "Updates are not set up": "Обновления не настроены",
+    "Checking for updates": "Проверка обновлений...",
+    "Installing the update": "Установка обновления...",
+    "Downloading the update": "Загрузка обновления...",
+    "Restart to update": "Перезагрузите для обновления",
+    "Couldn't check for updates": "Не удалось проверить обновления",
+    "Update available": "Доступно обновление",
+    "Back on the previous version": "Возврат к предыдущей версии",
+    "Not checked yet": "Ещё не проверялось",
+    "Wild OS is up to date": "Система обновлена",
+    "This build of Wild OS does not update itself.": "Эта сборка не обновляется автоматически.",
+    "You can keep using the phone while it installs.": "Можно пользоваться телефоном во время установки.",
+    "Check now": "Проверить сейчас",
+    "Restart now": "Перезагрузить сейчас",
+    "Later": "Позже",
+
+    # wild-keyboard SettingsPanel.qml
+    "Suggestions": "Подсказки",
+    "Fix typos on space": "Исправлять опечатки пробелом",
+    "Swipe to type": "Ввод свайпом",
+    "Capital at the start of a sentence": "Заглавная буква в начале предложения",
+    "Full stop on two spaces": "Точка по двойному пробелу",
+    "Learn new words": "Запоминать новые слова",
+    "Tick on each key": "Отклик при нажатии",
 }
 
 PROP_NAMES = (
@@ -252,7 +278,33 @@ def translate_dir(path):
     print(f"{path}: changed {files_changed} files, {repls} strings")
 
 
+def patch_keyboard_layouts(layouts_js):
+    if not os.path.isfile(layouts_js):
+        return
+    with open(layouts_js, "r", encoding="utf-8") as f:
+        src = f.read()
+    changed = False
+    if "ru:" not in src and 'pt: ["qwertyuiop", "asdfghjklç", "zxcvbnm"]' in src:
+        src = src.replace(
+            'pt: ["qwertyuiop", "asdfghjklç", "zxcvbnm"]',
+            'pt: ["qwertyuiop", "asdfghjklç", "zxcvbnm"],\n    ru: ["йцукенгшщзх", "фывапролджэ", "ячсмитьбю"]',
+        )
+        changed = True
+    if 'е: "ё"' not in src and 'a: "àáâäæãåā"' in src:
+        src = src.replace(
+            'a: "àáâäæãåā"',
+            'е: "ё", ь: "ъ", a: "àáâäæãåā"',
+        )
+        changed = True
+    if changed:
+        with open(layouts_js, "w", encoding="utf-8") as f:
+            f.write(src)
+        print(f"Patched Russian ЙЦУКЕН layout into {layouts_js}")
+
+
 if __name__ == "__main__":
     for d in sys.argv[1:]:
         if os.path.isdir(d):
             translate_dir(d)
+        elif os.path.isfile(d) and d.endswith("Layouts.js"):
+            patch_keyboard_layouts(d)

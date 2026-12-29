@@ -51,7 +51,7 @@ if [ "$CHANGED_TOUCH" -eq 1 ]; then
 fi
 
 # Apply optional Russian / custom .deb packages from latest "ota-debs" release if published
-DEB_LIST="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/ota-debs" 2>/dev/null | grep -oE 'https://github\.com/[^"]+\.deb' || true)"
+DEB_LIST="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/ota-debs" 2>/dev/null | grep -oE 'https://github\.com/[^"]+\.deb' | grep -v -- '-dbgsym_' || true)"
 if [ -n "$DEB_LIST" ]; then
   log "Найдены пакеты обновлений (.deb):"
   TMP_DEB_DIR="$(mktemp -d)"

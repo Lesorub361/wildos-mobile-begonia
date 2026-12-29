@@ -444,6 +444,12 @@ mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/begonia-touch-fix.service \
   "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-touch-fix.service"
 
+# Install native /usr/bin/wild-update OTA backend for Settings -> Updates
+log "Installing wild-update OTA backend for Settings"
+install -D -m 0755 scripts/wild-update "$ROOTFS/usr/bin/wild-update"
+echo "wild ALL=(root) NOPASSWD: /usr/bin/wild-update" > "$ROOTFS/etc/sudoers.d/wild-update"
+chmod 0440 "$ROOTFS/etc/sudoers.d/wild-update"
+
 # Install 1-tap OTA updater (pull fixes & ota-debs directly from GitHub without reflashing)
 log "Installing begonia-update OTA tool"
 install -D -m 0755 scripts/begonia-update "$ROOTFS/usr/local/bin/begonia-update"

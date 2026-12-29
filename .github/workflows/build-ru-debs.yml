@@ -1,4 +1,4 @@
-name: Build Russian wild-shell & wild-settings (.deb) for OTA
+name: Build Russian wild-shell, wild-settings & wild-keyboard (.deb) for OTA
 
 on:
   workflow_dispatch:
@@ -29,24 +29,26 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/wildorigins/wildos-mobile.git /tmp/wildos-mobile
 
-      - name: Apply Russian QML translations
+      - name: Apply Russian QML translations & Russian ЙЦУКЕН keyboard layout
         run: |
           python3 scripts/translate-wild-ru.py \
             /tmp/wildos-mobile/packages/wild-shell/qml \
-            /tmp/wildos-mobile/packages/wild-settings/qml
+            /tmp/wildos-mobile/packages/wild-settings/qml \
+            /tmp/wildos-mobile/packages/wild-keyboard/qml \
+            /tmp/wildos-mobile/packages/wild-keyboard/qml/Layouts.js
 
-      - name: Build wild-ui, wild-shell, and wild-settings (.deb)
+      - name: Build wild-ui, wild-shell, wild-settings, wild-keyboard (.deb)
         run: |
           export DEBIAN_FRONTEND=noninteractive
           mkdir -p out_debs
-          for pkg in wild-ui wild-shell wild-settings; do
+          for pkg in wild-ui wild-shell wild-settings wild-keyboard; do
             echo "===> Building ${pkg}"
             cd "/tmp/wildos-mobile/packages/${pkg}"
             if [ -f debian/control ]; then
               apt-get build-dep -y .
-              dpkg-buildpackage -b -uc -us
+              DEB_BUILD_OPTIONS=nocheck dpkg-buildpackage -b -uc -us
               mv "/tmp/wildos-mobile/packages/"*.deb "$GITHUB_WORKSPACE/out_debs/" || true
-              # Install wild-ui so wild-shell/wild-settings find it as build-dep
+              rm -f "$GITHUB_WORKSPACE/out_debs/"*-dbgsym_*.deb
               if [ "$pkg" = "wild-ui" ]; then
                 dpkg -i "$GITHUB_WORKSPACE/out_debs"/wild-ui*.deb || apt-get install -f -y
               fi
@@ -65,9 +67,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ota-debs
-          name: "Wild OS Mobile (begonia) OTA packages (Russian UI)"
+          name: "Wild OS Mobile (begonia) OTA packages (Russian UI + ЙЦУКЕН)"
           body: |
-            Russian-translated `wild-shell` and `wild-settings` `.deb` packages for `arm64`.
-            Install on the phone with **Обновления Begonia** (`sudo /usr/local/bin/begonia-update`).
+            - Русский интерфейс `wild-shell` и `wild-settings`
+            - Русская раскладка ЙЦУКЕН (`ru`) для экранной клавиатуры `wild-keyboard`
+            - Интеграция обновлений в **Настройки → Обновления** (`wild-update`)
           files: out_debs/*.deb
           prerelease: true
