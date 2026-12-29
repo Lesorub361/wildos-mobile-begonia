@@ -249,6 +249,7 @@ panfrost
 novatek_nvt_ts_spi
 backlight_lm36274
 libcomposite
+btmtk_wmt
 EOF
 
 # Prevent ANY unit from hanging boot forever (like droid-juicer.service "no limit")
@@ -319,7 +320,10 @@ done
 # Clean up any old wildos-link-usb drop-in so nothing references it
 rm -rf "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d"
 
-# Enable mediatek-wifi if copied
+# Install mediatek-wifi helper script and enable service
+if [ -f scripts/mediatek-wifi ]; then
+  install -D -m 0755 scripts/mediatek-wifi "$ROOTFS/usr/libexec/mediatek-wifi"
+fi
 if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
   ln -sf /usr/lib/systemd/system/mediatek-wifi.service \
