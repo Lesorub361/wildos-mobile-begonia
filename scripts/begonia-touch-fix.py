@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Fix begonia split-Y touchscreen: right half (x >= 540) reports y = 2339 - y."""
+"""Fix begonia split-Y touchscreen: right half (x >= 550) reports y = 2339 - y.
+In the narrow overlap band x in [525..580], keep Y continuous with the previous sample.
+"""
 import fcntl
 import glob
 import os
@@ -9,7 +11,9 @@ import time
 
 X_MAX = 1079
 Y_MAX = 2339
-X_SPLIT = 565
+X_SPLIT = 550
+BAND_LO = 525
+BAND_HI = 580
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -51,6 +55,13 @@ def find_touch_dev(name="spi1.0"):
         except OSError:
             continue
     return None
+
+
+def fix_y(x, raw_y, prev_y):
+    inv_y = Y_MAX - raw_y
+    if BAND_LO <= x <= BAND_HI and prev_y is not None:
+        return inv_y if abs(inv_y - prev_y) < abs(raw_y - prev_y) else raw_y
+    return inv_y if x >= X_SPLIT else raw_y
 
 
 def setup_uinput():
@@ -98,7 +109,7 @@ def main():
     fd = os.open(dev_path, os.O_RDONLY)
     fcntl.ioctl(fd, EVIOCGRAB, 1)
     u = setup_uinput()
-    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT})", flush=True)
+    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT}, band={BAND_LO}..{BAND_HI})", flush=True)
 
     cur_slot = 0
     slots = {}
@@ -107,7 +118,7 @@ def main():
 
     def ensure_slot(s):
         if s not in slots:
-            slots[s] = {"tid": -1, "x": 0, "y": 0, "active": False, "dirty": False}
+            slots[s] = {"tid": -1, "x": 0, "y": 0, "prev_y": None, "active": False, "dirty": False}
         return slots[s]
 
     try:
@@ -124,6 +135,8 @@ def main():
                         st = ensure_slot(cur_slot)
                         st["tid"] = val
                         st["active"] = val != -1
+                        if not st["active"]:
+                            st["prev_y"] = None
                         st["dirty"] = True
                     elif code == ABS_MT_POSITION_X:
                         st = ensure_slot(cur_slot)
@@ -151,12 +164,13 @@ def main():
                         emit(u, EV_ABS, ABS_MT_TRACKING_ID, st["tid"])
                         if st["active"]:
                             x = st["x"]
-                            y = (Y_MAX - st["y"]) if x >= X_SPLIT else st["y"]
+                            y = fix_y(x, st["y"], st["prev_y"])
+                            st["prev_y"] = y
                             emit(u, EV_ABS, ABS_MT_POSITION_X, x)
                             emit(u, EV_ABS, ABS_MT_POSITION_Y, y)
                     if primary is not None:
                         px = primary["x"]
-                        py = (Y_MAX - primary["y"]) if px >= X_SPLIT else primary["y"]
+                        py = primary["prev_y"] if primary["prev_y"] is not None else fix_y(px, primary["y"], None)
                         emit(u, EV_ABS, ABS_X, px)
                         emit(u, EV_ABS, ABS_Y, py)
                     if any_active != btn_touch_down:
