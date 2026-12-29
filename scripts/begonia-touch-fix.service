@@ -1,0 +1,13 @@
+[Unit]
+Description=Begonia split-Y touchscreen fix (evdev -> uinput)
+Before=greetd.service
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/begonia-touch-fix.py
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

@@ -422,6 +422,14 @@ if [ -d "$ROOTFS/home/wild" ]; then
   chmod 755 "$ROOTFS/home/wild"
 fi
 
+# Install begonia split-Y touchscreen fix (right half x >= 540 reports y = 2339 - y)
+log "Installing begonia-touch-fix service"
+install -D -m 0755 scripts/begonia-touch-fix.py "$ROOTFS/usr/local/bin/begonia-touch-fix.py"
+install -D -m 0644 scripts/begonia-touch-fix.service "$ROOTFS/etc/systemd/system/begonia-touch-fix.service"
+mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+ln -sf /etc/systemd/system/begonia-touch-fix.service \
+  "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-touch-fix.service"
+
 # Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
 UUID=33326f8b-39f7-4b66-9474-c7da21dc1297 / ext4 defaults,noatime,errors=remount-ro 0 1
