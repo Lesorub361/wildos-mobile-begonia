@@ -444,18 +444,14 @@ ln -sf /etc/systemd/system/begonia-touch-fix.service \
 mkdir -p "$ROOTFS/etc/sysctl.d"
 echo "kernel.printk = 1 4 1 3" > "$ROOTFS/etc/sysctl.d/99-begonia-quiet.conf"
 
-# Add top inset for GTK4 apps so headers clear the waterdrop notch & status bar
+# Configure foot terminal padding to clear the waterdrop notch & status bar
 if [ -d "$ROOTFS/home/wild" ]; then
-  mkdir -p "$ROOTFS/home/wild/.config/gtk-4.0"
-  cat > "$ROOTFS/home/wild/.config/gtk-4.0/gtk.css" <<'CSSEOF'
-window,
-window.background,
-window.csd,
-window.maximized {
-    padding-top: 38px;
-    background-color: #1e1e1e;
-}
-CSSEOF
+  mkdir -p "$ROOTFS/home/wild/.config/foot"
+  cat > "$ROOTFS/home/wild/.config/foot/foot.ini" <<'FOOTEOF'
+[main]
+font=monospace:size=10
+pad=10x44
+FOOTEOF
   chown -R 1000:1000 "$ROOTFS/home/wild/.config"
 fi
 
