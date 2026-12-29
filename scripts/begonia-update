@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="Lesorub361/wildos-mobile-begonia"
+RAW="https://raw.githubusercontent.com/${REPO}/main"
+STATE_DIR="/var/lib/begonia-ota"
+mkdir -p "$STATE_DIR"
+
+log() { echo "===> $*"; }
+
+update_file() {
+  local remote_path="$1"
+  local local_path="$2"
+  local mode="$3"
+  local tmp
+  tmp="$(mktemp)"
+  if ! curl -fsSL "${RAW}/${remote_path}" -o "$tmp"; then
+    echo "WARNING: failed to fetch ${remote_path}" >&2
+    rm -f "$tmp"
+    return 1
+  fi
+  if [ -f "$local_path" ] && cmp -s "$tmp" "$local_path"; then
+    rm -f "$tmp"
+    echo "  [ok] ${local_path} (без изменений)"
+    return 2
+  fi
+  install -D -m "$mode" "$tmp" "$local_path"
+  rm -f "$tmp"
+  echo "  [ОБНОВЛЕНО] ${local_path}"
+  return 0
+}
+
+log "Проверка обновлений ${REPO} (ветка main)..."
+
+CHANGED_TOUCH=0
+if update_file "scripts/begonia-touch-fix.py" "/usr/local/bin/begonia-touch-fix.py" 0755; then
+  CHANGED_TOUCH=1
+elif [ "$?" -eq 1 ]; then
+  true
+fi
+if update_file "scripts/begonia-touch-fix.service" "/etc/systemd/system/begonia-touch-fix.service" 0644; then
+  CHANGED_TOUCH=1
+fi
+update_file "scripts/mediatek-wifi" "/usr/libexec/mediatek-wifi" 0755 || true
+update_file "scripts/begonia-update" "/usr/local/bin/begonia-update" 0755 || true
+
+if [ "$CHANGED_TOUCH" -eq 1 ]; then
+  log "Перезапуск begonia-touch-fix.service..."
+  systemctl daemon-reload
+  systemctl restart begonia-touch-fix.service
+fi
+
+# Apply optional Russian / custom .deb packages from latest "ota-debs" release if published
+DEB_LIST="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/ota-debs" 2>/dev/null | grep -oE 'https://github\.com/[^"]+\.deb' || true)"
+if [ -n "$DEB_LIST" ]; then
+  log "Найдены пакеты обновлений (.deb):"
+  TMP_DEB_DIR="$(mktemp -d)"
+  for url in $DEB_LIST; do
+    name="$(basename "$url")"
+    echo "  -> Скачиваю $name"
+    curl -fsSL -o "${TMP_DEB_DIR}/${name}" "$url" || true
+  done
+  if ls "${TMP_DEB_DIR}"/*.deb >/dev/null 2>&1; then
+    dpkg -i "${TMP_DEB_DIR}"/*.deb || apt-get install -f -y
+  fi
+  rm -rf "$TMP_DEB_DIR"
+else
+  echo "  [info] Новых .deb пакетов (ota-debs) пока нет."
+fi
+
+date -u +"%Y-%m-%dT%H:%M:%SZ" > "${STATE_DIR}/last-update"
+log "Готово! Проверка: systemctl --failed"
+systemctl --failed --no-pager || true
+echo ""
+read -r -p "Нажми Enter чтобы закрыть..." _ || true

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Обновления Begonia
+Comment=Получить последние исправления с GitHub без перепрошивки
+Exec=foot --app-id=begonia-update --override=main.font=monospace:size=9 --override=main.pad=8x44 sudo /usr/local/bin/begonia-update
+Icon=system-software-update
+Terminal=false
+Categories=System;Settings;

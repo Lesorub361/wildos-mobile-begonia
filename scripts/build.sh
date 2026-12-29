@@ -444,6 +444,14 @@ mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/begonia-touch-fix.service \
   "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-touch-fix.service"
 
+# Install 1-tap OTA updater (pull fixes & ota-debs directly from GitHub without reflashing)
+log "Installing begonia-update OTA tool"
+install -D -m 0755 scripts/begonia-update "$ROOTFS/usr/local/bin/begonia-update"
+install -D -m 0644 scripts/begonia-update.desktop "$ROOTFS/usr/share/applications/begonia-update.desktop"
+mkdir -p "$ROOTFS/etc/sudoers.d"
+echo "wild ALL=(root) NOPASSWD: /usr/local/bin/begonia-update" > "$ROOTFS/etc/sudoers.d/begonia-update"
+chmod 0440 "$ROOTFS/etc/sudoers.d/begonia-update"
+
 # Silence kernel audit/console spam on tty1
 mkdir -p "$ROOTFS/etc/sysctl.d"
 echo "kernel.printk = 1 4 1 3" > "$ROOTFS/etc/sysctl.d/99-begonia-quiet.conf"

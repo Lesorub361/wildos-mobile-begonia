@@ -59,16 +59,30 @@ jobs:
           path: out/*
           retention-days: 14
 
+      - name: Prepare release assets under GitHub 2 GiB limit
+        run: |
+          mkdir -p release_out
+          cp out/SHA256SUMS out/begonia-wildos-csot-boot.img out/begonia-wildos-tianma-boot.img out/vbmeta-disabled.img release_out/
+          if [ "$(stat -c %s out/begonia-wildos-rootfs.img)" -ge 2000000000 ]; then
+            zstd -T0 -3 -f out/begonia-wildos-rootfs.img -o release_out/begonia-wildos-rootfs.img.zst
+            (cd release_out && sha256sum begonia-wildos-rootfs.img.zst > SHA256SUMS.zst && grep -v 'begonia-wildos-rootfs.img' SHA256SUMS > SHA256SUMS.new && cat SHA256SUMS.new SHA256SUMS.zst > SHA256SUMS && rm -f SHA256SUMS.new SHA256SUMS.zst)
+          else
+            cp out/begonia-wildos-rootfs.img release_out/
+          fi
+          ls -lh release_out/
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.1.0-alpha-${{ github.run_number }}
           name: "Wild OS Mobile (begonia) v0.1.0-alpha-${{ github.run_number }}"
           body: |
-            Experimental build of **Wild OS Mobile** (`v2026.12.17.1335`, from `wildos-oneplus-fajita` system.img) paired with mainline Linux 7.4 kernel & firmware from **eyesblue/begonia-linux** (`v0.2.1`) for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
+            Experimental build of **Wild OS Mobile** (`v2026.12.19.1147`, Alpha 4) paired with mainline Linux 7.4 kernel & firmware from **eyesblue/begonia-linux** (`v0.2.1`) for **Xiaomi Redmi Note 8 Pro (`begonia`)**.
 
             Flash instructions:
             ```sh
+            # If rootfs is compressed (.zst), unpack first:
+            # zstd -d begonia-wildos-rootfs.img.zst
             sha256sum -c SHA256SUMS
             fastboot flash vbmeta vbmeta-disabled.img
             fastboot flash boot begonia-wildos-csot-boot.img
@@ -77,5 +91,5 @@ jobs:
             fastboot reboot
             ```
             (If screen stays black, flash `begonia-wildos-tianma-boot.img` instead.)
-          files: out/*
+          files: release_out/*
           prerelease: true
