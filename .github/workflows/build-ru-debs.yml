@@ -1,0 +1,73 @@
+name: Build Russian wild-shell & wild-settings (.deb) for OTA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ru-debs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    container:
+      image: debian:trixie
+
+    steps:
+      - name: Checkout begonia repo
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git ca-certificates python3 build-essential debhelper devscripts \
+            dpkg-dev cmake pkg-config ninja-build
+
+      - name: Clone wildos-mobile sources
+        run: |
+          git clone --depth 1 https://github.com/wildorigins/wildos-mobile.git /tmp/wildos-mobile
+
+      - name: Apply Russian QML translations
+        run: |
+          python3 scripts/translate-wild-ru.py \
+            /tmp/wildos-mobile/packages/wild-shell/qml \
+            /tmp/wildos-mobile/packages/wild-settings/qml
+
+      - name: Build wild-ui, wild-shell, and wild-settings (.deb)
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          mkdir -p out_debs
+          for pkg in wild-ui wild-shell wild-settings; do
+            echo "===> Building ${pkg}"
+            cd "/tmp/wildos-mobile/packages/${pkg}"
+            if [ -f debian/control ]; then
+              apt-get build-dep -y .
+              dpkg-buildpackage -b -uc -us
+              mv "/tmp/wildos-mobile/packages/"*.deb "$GITHUB_WORKSPACE/out_debs/" || true
+              # Install wild-ui so wild-shell/wild-settings find it as build-dep
+              if [ "$pkg" = "wild-ui" ]; then
+                dpkg -i "$GITHUB_WORKSPACE/out_debs"/wild-ui*.deb || apt-get install -f -y
+              fi
+            fi
+          done
+          ls -lh "$GITHUB_WORKSPACE/out_debs/"
+
+      - name: Upload Russian .deb artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wildos-ru-debs
+          path: out_debs/*.deb
+          retention-days: 14
+
+      - name: Publish to ota-debs release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota-debs
+          name: "Wild OS Mobile (begonia) OTA packages (Russian UI)"
+          body: |
+            Russian-translated `wild-shell` and `wild-settings` `.deb` packages for `arm64`.
+            Install on the phone with **Обновления Begonia** (`sudo /usr/local/bin/begonia-update`).
+          files: out_debs/*.deb
+          prerelease: true
