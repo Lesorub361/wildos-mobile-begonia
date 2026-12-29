@@ -267,6 +267,13 @@ MASK_EXPLICIT=(
   droid-juicer.service
   wildos-usb-bridge.service
   wildos-link-usb.service
+  wildos-firewall.service
+  wildos-vpn-lockdown.service
+  wildos-vpn-lockdown-apply.path
+  wildos-fp-fajita.timer
+  wild-oops-restart.service
+  q6voiced.service
+  qrtr-ns.service
   wildos-ab-mark.service
   wildos-update.service
   wildos-verity.service
@@ -289,7 +296,7 @@ MASK_EXPLICIT=(
   plymouth-read-write.service
   plymouth-switch-root.service
 )
-MASK_RE='^(droid-juicer|hexagon|qbootctl|rmtfs|tqftpserv|pd-mapper|fajita|oriole|pixel|gs101|qcom|wildos-usb-bridge|wildos-link-usb|wildos-ab-mark|wildos-update|wildos-verity|systemd-cryptsetup@userdata|plymouth|nftables|ufw|firewalld).*\.(service|socket|target|timer)$'
+MASK_RE='^(droid-juicer|hexagon|qbootctl|rmtfs|tqftpserv|pd-mapper|q6voiced|qrtr-ns|fajita|oriole|pixel|gs101|qcom|wildos-usb-bridge|wildos-link-usb|wildos-firewall|wildos-vpn-lockdown|wildos-fp-fajita|wild-oops-restart|wildos-ab-mark|wildos-update|wildos-verity|systemd-cryptsetup@userdata|plymouth|nftables|ufw|firewalld).*\.(service|socket|target|timer|path)$'
 
 mkdir -p "$ROOTFS/etc/systemd/system"
 for svc in "${MASK_EXPLICIT[@]}"; do
@@ -319,8 +326,25 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/mediatek-wifi.service"
 fi
 
+# Install openssh-server inside arm64 rootfs if missing
+if [ ! -x "$ROOTFS/usr/sbin/sshd" ] && [ ! -x "$ROOTFS/sbin/sshd" ]; then
+  log "sshd not found in Wild OS rootfs — installing openssh-server via qemu-aarch64-static"
+  mount --bind /dev "$ROOTFS/dev"
+  mount --bind /dev/pts "$ROOTFS/dev/pts"
+  mount -t proc proc "$ROOTFS/proc"
+  mount -t sysfs sysfs "$ROOTFS/sys"
+  cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || true
+  if [ -f /usr/bin/qemu-aarch64-static ]; then
+    cp /usr/bin/qemu-aarch64-static "$ROOTFS/usr/bin/"
+  fi
+  chroot "$ROOTFS" /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server && apt-get clean && rm -rf /var/lib/apt/lists/*'
+  rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
+  umount "$ROOTFS/sys" "$ROOTFS/proc" "$ROOTFS/dev/pts" "$ROOTFS/dev" || true
+fi
+
 # Enable SSH (root / 00000000) and verify sshd binary exists
 log "Configuring SSH (root / 00000000) and tty1 getty"
+rm -f "$ROOTFS/etc/systemd/system/ssh.service" "$ROOTFS/etc/systemd/system/sshd.service" 2>/dev/null || true
 SSH_UNIT=""
 for cand in \
   "$ROOTFS/usr/lib/systemd/system/ssh.service" \
@@ -358,7 +382,8 @@ if [ -f "$ROOTFS/etc/shadow" ]; then
   sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" "$ROOTFS/etc/shadow" || true
 fi
 
-# Ensure tty1 getty is available as fallback console
+# Ensure tty1 getty is UNMASKED and available as fallback console
+rm -f "$ROOTFS/etc/systemd/system/getty@tty1.service" 2>/dev/null || true
 if [ -f "$ROOTFS/usr/lib/systemd/system/getty@.service" ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/getty.target.wants"
   ln -sf /usr/lib/systemd/system/getty@.service "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"

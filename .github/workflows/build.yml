@@ -40,6 +40,9 @@ jobs:
             unzip \
             git \
             curl \
+            openssh-client \
+            qemu-user-static \
+            binfmt-support \
             python3 \
             file
 
