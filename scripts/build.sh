@@ -415,6 +415,13 @@ for w in "$ROOTFS/etc/systemd/system"/*.wants; do
   ls -1 "$w" | sed 's/^/    - /'
 done
 
+# Ensure /home/wild belongs to uid/gid 1000 (wild:wild) so greetd/wild-shell can write config/cache
+if [ -d "$ROOTFS/home/wild" ]; then
+  log "Fixing /home/wild ownership (1000:1000)"
+  chown -R 1000:1000 "$ROOTFS/home/wild"
+  chmod 755 "$ROOTFS/home/wild"
+fi
+
 # Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
 UUID=33326f8b-39f7-4b66-9474-c7da21dc1297 / ext4 defaults,noatime,errors=remount-ro 0 1
