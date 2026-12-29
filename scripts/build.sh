@@ -485,13 +485,14 @@ DESKEOF
   chown -R 1000:1000 "$ROOTFS/home/wild/.local"
 fi
 
-# Configure default Russian locale
-cat > "$ROOTFS/etc/default/locale" <<'LOCEOF'
+# Configure default Russian locale (avoid circular symlink between /etc/locale.conf and /etc/default/locale)
+rm -f "$ROOTFS/etc/default/locale" "$ROOTFS/etc/locale.conf"
+cat > "$ROOTFS/etc/locale.conf" <<'LOCEOF'
 LANG=ru_RU.UTF-8
 LANGUAGE=ru_RU:ru
 LC_ALL=ru_RU.UTF-8
 LOCEOF
-ln -sf /etc/default/locale "$ROOTFS/etc/locale.conf" 2>/dev/null || cp "$ROOTFS/etc/default/locale" "$ROOTFS/etc/locale.conf"
+ln -sf /etc/locale.conf "$ROOTFS/etc/default/locale"
 
 # Configure foot terminal padding and safe GTK4 headerbar top inset for the notch
 if [ -d "$ROOTFS/home/wild" ]; then
