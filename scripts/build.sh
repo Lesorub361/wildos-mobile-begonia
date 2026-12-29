@@ -400,6 +400,12 @@ fi
 if [ -f "$ROOTFS/etc/shadow" ]; then
   ROOT_HASH="$(openssl passwd -6 00000000)"
   sed -i "s|^root:[^:]*:|root:${ROOT_HASH}:|" "$ROOTFS/etc/shadow" || true
+  chown root:shadow "$ROOTFS/etc/shadow" 2>/dev/null || true
+  chmod 0640 "$ROOTFS/etc/shadow" 2>/dev/null || true
+fi
+if [ -f "$ROOTFS/etc/gshadow" ]; then
+  chown root:shadow "$ROOTFS/etc/gshadow" 2>/dev/null || true
+  chmod 0640 "$ROOTFS/etc/gshadow" 2>/dev/null || true
 fi
 
 # Ensure tty1 getty is UNMASKED and available as fallback console
