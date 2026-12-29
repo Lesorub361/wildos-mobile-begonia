@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Fix begonia split-Y touchscreen AND merge phantom seam-split double touches.
+"""Fix begonia split-Y touchscreen, merge seam-split touches, and debounce seam taps.
 
 Hardware/firmware behavior measured on /dev/input/event2 (1080x2340):
 1. Right half (x >= 550) reports inverted Y (2339 - y).
-2. A single finger crossing x in [500..580] is split by the controller into
-   two simultaneous slots: left edge (~495) and right edge (~585).
-   This daemon merges any such seam pair back into a single slot at their midpoint.
+2. A single finger touching x in [500..580] splits into two simultaneous slots:
+   left edge (~495) and right edge (~585). We merge them into one midpoint slot.
+3. On tap/release inside the seam band, one edge can bounce within ~120ms causing
+   a duplicate digit (e.g. pressing '0' once enters '00'). We suppress bounce downs.
 """
 import fcntl
 import glob
@@ -20,9 +21,15 @@ X_SPLIT = 550
 BAND_LO = 525
 BAND_HI = 580
 
-SEAM_L_LO, SEAM_L_HI = 455, 515
-SEAM_R_LO, SEAM_R_HI = 565, 625
+SEAM_L_LO, SEAM_L_HI = 450, 520
+SEAM_R_LO, SEAM_R_HI = 560, 630
 SEAM_MAX_DY = 260
+
+# Anti-bounce window for taps inside the seam band
+BOUNCE_X_LO, BOUNCE_X_HI = 440, 640
+BOUNCE_SEC = 0.14
+BOUNCE_DX = 160
+BOUNCE_DY = 200
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -118,15 +125,17 @@ def main():
     fd = os.open(dev_path, os.O_RDONLY)
     fcntl.ioctl(fd, EVIOCGRAB, 1)
     u = setup_uinput()
-    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT}, seam-merge ON)", flush=True)
+    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT}, seam-merge+debounce ON)", flush=True)
 
     cur_slot = 0
-    raw_slots = {}   # slot -> {"tid", "x", "y", "prev_y", "active"}
-    out_state = {}   # out_slot -> (tid, x, y)
+    raw_slots = {}
+    out_state = {}
     out_slot = -1
     next_tid = 1
     btn_touch_down = False
-    merged_prev = None  # keep stable tracking id while a merged single finger moves
+    merged_prev = None
+    last_seam_up = None  # (ts, x, y)
+    suppressed_bounce_tids = set()
 
     def ensure_slot(s):
         if s not in raw_slots:
@@ -135,17 +144,31 @@ def main():
 
     def build_output():
         nonlocal next_tid, merged_prev
+        now = time.monotonic()
         active = []
         for s in sorted(raw_slots):
             st = raw_slots[s]
             if not st["active"]:
                 continue
+            tid = st["tid"]
+            if tid in suppressed_bounce_tids:
+                continue
             x = st["x"]
             y = fix_y(x, st["y"], st["prev_y"])
             st["prev_y"] = y
-            active.append((s, st["tid"], x, y))
+            # Suppress phantom bounce down right after a seam lift
+            if (
+                last_seam_up is not None
+                and s not in out_state
+                and BOUNCE_X_LO <= x <= BOUNCE_X_HI
+                and (now - last_seam_up[0]) <= BOUNCE_SEC
+                and abs(x - last_seam_up[1]) <= BOUNCE_DX
+                and abs(y - last_seam_up[2]) <= BOUNCE_DY
+            ):
+                suppressed_bounce_tids.add(tid)
+                continue
+            active.append((s, tid, x, y))
 
-        # Merge seam-split pair into a single centered finger
         suppressed = set()
         desired = {}
         left_cands = [a for a in active if SEAM_L_LO <= a[2] <= SEAM_L_HI]
@@ -159,7 +182,6 @@ def main():
                 if abs(lc[3] - rc[3]) <= SEAM_MAX_DY:
                     mx = (lc[2] + rc[2]) // 2
                     my = (lc[3] + rc[3]) // 2
-                    # Prefer slot 0 with a stable tracking id
                     if merged_prev is not None:
                         tid = merged_prev
                     else:
@@ -178,7 +200,6 @@ def main():
         for s, tid, x, y in active:
             if s in suppressed:
                 continue
-            # Avoid colliding with merged slot 0
             target = s
             while target in desired:
                 target += 1
@@ -197,6 +218,8 @@ def main():
                         cur_slot = val
                     elif code == ABS_MT_TRACKING_ID:
                         st = ensure_slot(cur_slot)
+                        if val == -1 and st["tid"] in suppressed_bounce_tids:
+                            suppressed_bounce_tids.discard(st["tid"])
                         st["tid"] = val
                         st["active"] = val != -1
                         if not st["active"]:
@@ -208,16 +231,18 @@ def main():
                 elif typ == EV_SYN and code == SYN_REPORT:
                     desired = build_output()
                     changed = False
-                    # Release slots no longer active
+                    now = time.monotonic()
                     for s in sorted(list(out_state.keys())):
                         if s not in desired:
+                            _, lx, ly = out_state[s]
+                            if BOUNCE_X_LO <= lx <= BOUNCE_X_HI and not desired:
+                                last_seam_up = (now, lx, ly)
                             if out_slot != s:
                                 emit(u, EV_ABS, ABS_MT_SLOT, s)
                                 out_slot = s
                             emit(u, EV_ABS, ABS_MT_TRACKING_ID, -1)
                             del out_state[s]
                             changed = True
-                    # Create / update active slots
                     for s in sorted(desired.keys()):
                         tid, x, y = desired[s]
                         prev = out_state.get(s)
