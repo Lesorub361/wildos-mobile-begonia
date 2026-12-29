@@ -328,14 +328,21 @@ fi
 
 # Install openssh-server inside arm64 rootfs if missing
 if [ ! -x "$ROOTFS/usr/sbin/sshd" ] && [ ! -x "$ROOTFS/sbin/sshd" ]; then
-  log "sshd not found in Wild OS rootfs — installing openssh-server via qemu-aarch64-static"
+  log "sshd not found in Wild OS rootfs — installing openssh-server via qemu binfmt chroot"
   mount --bind /dev "$ROOTFS/dev"
   mount --bind /dev/pts "$ROOTFS/dev/pts"
   mount -t proc proc "$ROOTFS/proc"
   mount -t sysfs sysfs "$ROOTFS/sys"
   cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || true
-  if [ -f /usr/bin/qemu-aarch64-static ]; then
-    cp /usr/bin/qemu-aarch64-static "$ROOTFS/usr/bin/"
+  QEMU_BIN=""
+  for qb in /usr/bin/qemu-aarch64-static /usr/bin/qemu-aarch64; do
+    if [ -x "$qb" ]; then
+      QEMU_BIN="$qb"
+      break
+    fi
+  done
+  if [ -n "$QEMU_BIN" ]; then
+    cp "$QEMU_BIN" "$ROOTFS/usr/bin/qemu-aarch64-static" || true
   fi
   chroot "$ROOTFS" /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server && apt-get clean && rm -rf /var/lib/apt/lists/*'
   rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"

@@ -41,7 +41,8 @@ jobs:
             git \
             curl \
             openssh-client \
-            qemu-user-static \
+            qemu-user-binfmt \
+            qemu-user \
             binfmt-support \
             python3 \
             file
