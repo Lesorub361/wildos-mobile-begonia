@@ -8,8 +8,8 @@ mkdir -p "$WORK" "$OUT"
 BEGONIA_VER="v0.2.1"
 BEGONIA_BASE="https://github.com/eyesblue/begonia-linux/releases/download/${BEGONIA_VER}"
 
-WILDOS_TAG="v2026.12.17.1335"
-WILDOS_ZIP="wildos-oneplus-fajita-2026.12.17.1335.zip"
+WILDOS_TAG="v2026.12.19.1147"
+WILDOS_ZIP="wildos-oneplus-fajita-2026.12.19.1147.zip"
 WILDOS_URL="https://github.com/wildorigins/wildos-mobile/releases/download/${WILDOS_TAG}/${WILDOS_ZIP}"
 
 log() { echo "===> $*"; }
@@ -432,13 +432,32 @@ if [ -d "$ROOTFS/home/wild" ]; then
   chmod 755 "$ROOTFS/home/wild"
 fi
 
-# Install begonia split-Y touchscreen fix (right half x >= 540 reports y = 2339 - y)
+# Install begonia split-Y touchscreen fix (right half x >= 565 reports y = 2339 - y)
 log "Installing begonia-touch-fix service"
 install -D -m 0755 scripts/begonia-touch-fix.py "$ROOTFS/usr/local/bin/begonia-touch-fix.py"
 install -D -m 0644 scripts/begonia-touch-fix.service "$ROOTFS/etc/systemd/system/begonia-touch-fix.service"
 mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
 ln -sf /etc/systemd/system/begonia-touch-fix.service \
   "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-touch-fix.service"
+
+# Silence kernel audit/console spam on tty1
+mkdir -p "$ROOTFS/etc/sysctl.d"
+echo "kernel.printk = 1 4 1 3" > "$ROOTFS/etc/sysctl.d/99-begonia-quiet.conf"
+
+# Add top inset for GTK4 apps so headers clear the waterdrop notch & status bar
+if [ -d "$ROOTFS/home/wild" ]; then
+  mkdir -p "$ROOTFS/home/wild/.config/gtk-4.0"
+  cat > "$ROOTFS/home/wild/.config/gtk-4.0/gtk.css" <<'CSSEOF'
+window,
+window.background,
+window.csd,
+window.maximized {
+    padding-top: 38px;
+    background-color: #1e1e1e;
+}
+CSSEOF
+  chown -R 1000:1000 "$ROOTFS/home/wild/.config"
+fi
 
 # Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
