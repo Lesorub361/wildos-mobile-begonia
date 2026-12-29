@@ -9,7 +9,7 @@ import time
 
 X_MAX = 1079
 Y_MAX = 2339
-X_SPLIT = 540
+X_SPLIT = 565
 
 EV_SYN = 0x00
 EV_KEY = 0x01
