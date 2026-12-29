@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
-"""Fix begonia split-Y touchscreen: right half (x >= 550) reports y = 2339 - y.
-In the narrow overlap band x in [525..580], keep Y continuous with the previous sample.
+"""Fix begonia split-Y touchscreen AND merge phantom seam-split double touches.
+
+Hardware/firmware behavior measured on /dev/input/event2 (1080x2340):
+1. Right half (x >= 550) reports inverted Y (2339 - y).
+2. A single finger crossing x in [500..580] is split by the controller into
+   two simultaneous slots: left edge (~495) and right edge (~585).
+   This daemon merges any such seam pair back into a single slot at their midpoint.
 """
 import fcntl
 import glob
@@ -14,6 +19,10 @@ Y_MAX = 2339
 X_SPLIT = 550
 BAND_LO = 525
 BAND_HI = 580
+
+SEAM_L_LO, SEAM_L_HI = 455, 515
+SEAM_R_LO, SEAM_R_HI = 565, 625
+SEAM_MAX_DY = 260
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -109,17 +118,72 @@ def main():
     fd = os.open(dev_path, os.O_RDONLY)
     fcntl.ioctl(fd, EVIOCGRAB, 1)
     u = setup_uinput()
-    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT}, band={BAND_LO}..{BAND_HI})", flush=True)
+    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (X_SPLIT={X_SPLIT}, seam-merge ON)", flush=True)
 
     cur_slot = 0
-    slots = {}
+    raw_slots = {}   # slot -> {"tid", "x", "y", "prev_y", "active"}
+    out_state = {}   # out_slot -> (tid, x, y)
     out_slot = -1
+    next_tid = 1
     btn_touch_down = False
+    merged_prev = None  # keep stable tracking id while a merged single finger moves
 
     def ensure_slot(s):
-        if s not in slots:
-            slots[s] = {"tid": -1, "x": 0, "y": 0, "prev_y": None, "active": False, "dirty": False}
-        return slots[s]
+        if s not in raw_slots:
+            raw_slots[s] = {"tid": -1, "x": 0, "y": 0, "prev_y": None, "active": False}
+        return raw_slots[s]
+
+    def build_output():
+        nonlocal next_tid, merged_prev
+        active = []
+        for s in sorted(raw_slots):
+            st = raw_slots[s]
+            if not st["active"]:
+                continue
+            x = st["x"]
+            y = fix_y(x, st["y"], st["prev_y"])
+            st["prev_y"] = y
+            active.append((s, st["tid"], x, y))
+
+        # Merge seam-split pair into a single centered finger
+        suppressed = set()
+        desired = {}
+        left_cands = [a for a in active if SEAM_L_LO <= a[2] <= SEAM_L_HI]
+        right_cands = [a for a in active if SEAM_R_LO <= a[2] <= SEAM_R_HI]
+        for lc in left_cands:
+            if lc[0] in suppressed:
+                continue
+            for rc in right_cands:
+                if rc[0] in suppressed:
+                    continue
+                if abs(lc[3] - rc[3]) <= SEAM_MAX_DY:
+                    mx = (lc[2] + rc[2]) // 2
+                    my = (lc[3] + rc[3]) // 2
+                    # Prefer slot 0 with a stable tracking id
+                    if merged_prev is not None:
+                        tid = merged_prev
+                    else:
+                        tid = out_state[0][0] if 0 in out_state else next_tid
+                        if tid == next_tid:
+                            next_tid = (next_tid % 60000) + 1
+                    merged_prev = tid
+                    desired[0] = (tid, mx, my)
+                    suppressed.add(lc[0])
+                    suppressed.add(rc[0])
+                    break
+
+        if not suppressed:
+            merged_prev = None
+
+        for s, tid, x, y in active:
+            if s in suppressed:
+                continue
+            # Avoid colliding with merged slot 0
+            target = s
+            while target in desired:
+                target += 1
+            desired[target] = (tid, x, y)
+        return desired
 
     try:
         while True:
@@ -137,46 +201,49 @@ def main():
                         st["active"] = val != -1
                         if not st["active"]:
                             st["prev_y"] = None
-                        st["dirty"] = True
                     elif code == ABS_MT_POSITION_X:
-                        st = ensure_slot(cur_slot)
-                        st["x"] = val
-                        st["dirty"] = True
+                        ensure_slot(cur_slot)["x"] = val
                     elif code == ABS_MT_POSITION_Y:
-                        st = ensure_slot(cur_slot)
-                        st["y"] = val
-                        st["dirty"] = True
+                        ensure_slot(cur_slot)["y"] = val
                 elif typ == EV_SYN and code == SYN_REPORT:
-                    any_active = False
-                    primary = None
-                    for s in sorted(slots):
-                        st = slots[s]
-                        if st["active"]:
-                            any_active = True
-                            if primary is None:
-                                primary = st
-                        if not st["dirty"]:
+                    desired = build_output()
+                    changed = False
+                    # Release slots no longer active
+                    for s in sorted(list(out_state.keys())):
+                        if s not in desired:
+                            if out_slot != s:
+                                emit(u, EV_ABS, ABS_MT_SLOT, s)
+                                out_slot = s
+                            emit(u, EV_ABS, ABS_MT_TRACKING_ID, -1)
+                            del out_state[s]
+                            changed = True
+                    # Create / update active slots
+                    for s in sorted(desired.keys()):
+                        tid, x, y = desired[s]
+                        prev = out_state.get(s)
+                        if prev == (tid, x, y):
                             continue
-                        st["dirty"] = False
                         if out_slot != s:
                             emit(u, EV_ABS, ABS_MT_SLOT, s)
                             out_slot = s
-                        emit(u, EV_ABS, ABS_MT_TRACKING_ID, st["tid"])
-                        if st["active"]:
-                            x = st["x"]
-                            y = fix_y(x, st["y"], st["prev_y"])
-                            st["prev_y"] = y
-                            emit(u, EV_ABS, ABS_MT_POSITION_X, x)
-                            emit(u, EV_ABS, ABS_MT_POSITION_Y, y)
-                    if primary is not None:
-                        px = primary["x"]
-                        py = primary["prev_y"] if primary["prev_y"] is not None else fix_y(px, primary["y"], None)
+                        if prev is None or prev[0] != tid:
+                            emit(u, EV_ABS, ABS_MT_TRACKING_ID, tid)
+                        emit(u, EV_ABS, ABS_MT_POSITION_X, x)
+                        emit(u, EV_ABS, ABS_MT_POSITION_Y, y)
+                        out_state[s] = (tid, x, y)
+                        changed = True
+                    if desired:
+                        ps = min(desired.keys())
+                        _, px, py = desired[ps]
                         emit(u, EV_ABS, ABS_X, px)
                         emit(u, EV_ABS, ABS_Y, py)
+                    any_active = bool(desired)
                     if any_active != btn_touch_down:
                         btn_touch_down = any_active
                         emit(u, EV_KEY, BTN_TOUCH, 1 if btn_touch_down else 0)
-                    emit(u, EV_SYN, SYN_REPORT, 0)
+                        changed = True
+                    if changed:
+                        emit(u, EV_SYN, SYN_REPORT, 0)
     finally:
         try:
             fcntl.ioctl(u, UI_DEV_DESTROY)
