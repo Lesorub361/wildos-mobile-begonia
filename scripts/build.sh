@@ -268,6 +268,7 @@ MASK_EXPLICIT=(
   droid-juicer.service
   wildos-usb-bridge.service
   wildos-link-usb.service
+  umtp-responder.service
   wildos-firewall.service
   wildos-vpn-lockdown.service
   wildos-vpn-lockdown-apply.path
@@ -353,7 +354,8 @@ if [ ! -x "$ROOTFS/usr/sbin/sshd" ] && [ ! -x "$ROOTFS/sbin/sshd" ]; then
   if [ -n "$QEMU_BIN" ]; then
     cp "$QEMU_BIN" "$ROOTFS/usr/bin/qemu-aarch64-static" || true
   fi
-  chroot "$ROOTFS" /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server && apt-get clean && rm -rf /var/lib/apt/lists/*'
+  chroot "$ROOTFS" /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server foot epiphany-browser flatpak gnome-software gnome-software-plugin-flatpak librsvg2-common desktop-file-utils xdg-desktop-portal-gtk curl iputils-ping htop && apt-get clean && rm -rf /var/lib/apt/lists/*'
+  chroot "$ROOTFS" /bin/sh -c 'flatpak remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo || true'
   rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
   if [ -n "$ORIG_RESOLV_LINK" ]; then
     rm -f "$ROOTFS/etc/resolv.conf"
@@ -443,6 +445,43 @@ ln -sf /etc/systemd/system/begonia-touch-fix.service \
 # Silence kernel audit/console spam on tty1
 mkdir -p "$ROOTFS/etc/sysctl.d"
 echo "kernel.printk = 1 4 1 3" > "$ROOTFS/etc/sysctl.d/99-begonia-quiet.conf"
+
+# Install mobile system monitor (foot + htop sized for 360x780) & hide duplicate foot entries
+cat > "$ROOTFS/usr/local/bin/begonia-monitor" <<'MONEOF'
+#!/bin/sh
+exec foot --app-id=begonia-monitor --override=main.font=monospace:size=8 --override=main.pad=6x44 htop
+MONEOF
+chmod 755 "$ROOTFS/usr/local/bin/begonia-monitor"
+if [ -d "$ROOTFS/home/wild" ]; then
+  mkdir -p "$ROOTFS/home/wild/.local/share/applications"
+  cat > "$ROOTFS/home/wild/.local/share/applications/htop.desktop" <<'DESKEOF'
+[Desktop Entry]
+Type=Application
+Name=Монитор системы
+Comment=CPU, RAM и процессы (компактный)
+Exec=/usr/local/bin/begonia-monitor
+Icon=htop
+Terminal=false
+Categories=System;Monitor;
+DESKEOF
+  for a in footclient foot-server; do
+    if [ -f "$ROOTFS/usr/share/applications/${a}.desktop" ]; then
+      cp "$ROOTFS/usr/share/applications/${a}.desktop" "$ROOTFS/home/wild/.local/share/applications/${a}.desktop"
+      grep -q "^NoDisplay=" "$ROOTFS/home/wild/.local/share/applications/${a}.desktop" && \
+        sed -i "s/^NoDisplay=.*/NoDisplay=true/" "$ROOTFS/home/wild/.local/share/applications/${a}.desktop" || \
+        echo "NoDisplay=true" >> "$ROOTFS/home/wild/.local/share/applications/${a}.desktop"
+    fi
+  done
+  chown -R 1000:1000 "$ROOTFS/home/wild/.local"
+fi
+
+# Configure default Russian locale
+cat > "$ROOTFS/etc/default/locale" <<'LOCEOF'
+LANG=ru_RU.UTF-8
+LANGUAGE=ru_RU:ru
+LC_ALL=ru_RU.UTF-8
+LOCEOF
+ln -sf /etc/default/locale "$ROOTFS/etc/locale.conf" 2>/dev/null || cp "$ROOTFS/etc/default/locale" "$ROOTFS/etc/locale.conf"
 
 # Configure foot terminal padding to clear the waterdrop notch & status bar
 if [ -d "$ROOTFS/home/wild" ]; then
