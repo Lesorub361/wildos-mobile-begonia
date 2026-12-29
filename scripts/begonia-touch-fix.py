@@ -1,22 +1,24 @@
 #!/usr/bin/env python3
-"""Begonia split-Y touchscreen daemon with unified slot continuity.
+"""Begonia split-Y touchscreen daemon with unified slot continuity & seam hold.
 
 Hardware/firmware behavior measured on /dev/input/event2 (1080x2340):
 1. Right half (x >= 550) reports inverted Y (2339 - y).
 2. A single finger crossing x in [420..660] can split into two slots:
-   left edge (~491) and right edge (~585).
+   left edge (~491) and right edge (~592), OR briefly drop for 20-60ms
+   during a fast horizontal swipe across the seam gap.
 
-Unified fix:
-- Always map a single finger (anywhere on screen: left, seam, or right)
-  to output slot 0 with ONE stable tracking ID for its entire lifetime.
-- When two slots appear on opposite sides of the seam (|y1-y2| <= 260),
-  merge them into the midpoint on that same slot 0 and tracking ID.
-- Never swap slots when crossing x=420 or x=660.
-- Suppress quick bounce downs (< 250ms) at the same seam spot after a full lift.
+Fix:
+- Always map the primary finger to output slot 0 with ONE stable tracking ID.
+- Merge any simultaneous seam pair (|y1-y2| <= 260) into their midpoint on slot 0.
+- Hold a seam lift for up to 75ms before emitting UP: if the finger resumes on
+  the other side of the seam at a similar Y, continue the SAME touch with zero
+  extra UP/DOWN events.
+- Suppress quick bounce downs (< 250ms) at the same seam spot after a real lift.
 """
 import fcntl
 import glob
 import os
+import select
 import struct
 import sys
 import time
@@ -30,6 +32,10 @@ BAND_HI = 580
 SEAM_L_LO, SEAM_L_HI = 420, 525
 SEAM_R_LO, SEAM_R_HI = 555, 660
 SEAM_MAX_DY = 260
+
+HOLD_SEC = 0.075
+HOLD_X_LO, HOLD_X_HI = 410, 680
+HOLD_MAX_DY = 220
 
 BOUNCE_X_LO, BOUNCE_X_HI = 420, 660
 BOUNCE_SEC = 0.25
@@ -127,19 +133,20 @@ def main():
         print("ERROR: spi1.0 touchscreen not found", file=sys.stderr)
         sys.exit(1)
 
-    fd = os.open(dev_path, os.O_RDONLY)
+    fd = os.open(dev_path, os.O_RDONLY | os.O_NONBLOCK)
     fcntl.ioctl(fd, EVIOCGRAB, 1)
     u = setup_uinput()
-    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (unified slot-0 engine ON)", flush=True)
+    print(f"begonia-touch-fix: grabbed {dev_path} -> uinput (slot-0 + 75ms seam-hold ON)", flush=True)
 
     cur_slot = 0
-    raw_slots = {}   # slot -> {"tid", "x", "y", "prev_y", "active"}
-    out_state = {}   # out_slot -> (tid, x, y)
+    raw_slots = {}
+    out_state = {}
     out_slot = -1
     next_tid = 1
     btn_touch_down = False
     primary_tid = None
     primary_pos = None
+    hold_until = None
     last_seam_up = None
 
     def alloc_tid():
@@ -153,8 +160,46 @@ def main():
             raw_slots[s] = {"tid": -1, "x": 0, "y": 0, "prev_y": None, "active": False}
         return raw_slots[s]
 
-    def build_output():
-        nonlocal primary_tid, primary_pos, last_seam_up
+    def flush_output(desired):
+        nonlocal out_slot, btn_touch_down
+        changed = False
+        for s in sorted(list(out_state.keys())):
+            if s not in desired:
+                if out_slot != s:
+                    emit(u, EV_ABS, ABS_MT_SLOT, s)
+                    out_slot = s
+                emit(u, EV_ABS, ABS_MT_TRACKING_ID, -1)
+                del out_state[s]
+                changed = True
+        for s in sorted(desired.keys()):
+            tid, x, y = desired[s]
+            prev = out_state.get(s)
+            if prev == (tid, x, y):
+                continue
+            if out_slot != s:
+                emit(u, EV_ABS, ABS_MT_SLOT, s)
+                out_slot = s
+            if prev is None or prev[0] != tid:
+                emit(u, EV_ABS, ABS_MT_TRACKING_ID, tid)
+            emit(u, EV_ABS, ABS_MT_POSITION_X, x)
+            emit(u, EV_ABS, ABS_MT_POSITION_Y, y)
+            out_state[s] = (tid, x, y)
+            changed = True
+        if desired:
+            ps = min(desired.keys())
+            _, px, py = desired[ps]
+            emit(u, EV_ABS, ABS_X, px)
+            emit(u, EV_ABS, ABS_Y, py)
+        any_active = bool(desired)
+        if any_active != btn_touch_down:
+            btn_touch_down = any_active
+            emit(u, EV_KEY, BTN_TOUCH, 1 if btn_touch_down else 0)
+            changed = True
+        if changed:
+            emit(u, EV_SYN, SYN_REPORT, 0)
+
+    def build_output(force_check=False):
+        nonlocal primary_tid, primary_pos, hold_until, last_seam_up
         now = time.monotonic()
 
         active = []
@@ -169,13 +214,20 @@ def main():
 
         if not active:
             if primary_tid is not None and primary_pos is not None:
-                if BOUNCE_X_LO <= primary_pos[0] <= BOUNCE_X_HI:
-                    last_seam_up = (now, primary_pos[0], primary_pos[1])
+                px, py = primary_pos
+                if HOLD_X_LO <= px <= HOLD_X_HI:
+                    if hold_until is None:
+                        hold_until = now + HOLD_SEC
+                    if now < hold_until:
+                        return {0: (primary_tid, px, py)}
+                if BOUNCE_X_LO <= px <= BOUNCE_X_HI:
+                    last_seam_up = (now, px, py)
+            hold_until = None
             primary_tid = None
             primary_pos = None
             return {}
 
-        # Merge any seam-split pair into a single midpoint entry
+        # Active touch arrived: merge any seam-split pair into one midpoint
         merged = []
         used = set()
         for i in range(len(active)):
@@ -202,12 +254,21 @@ def main():
                 merged.append((t1, x1, y1))
                 used.add(i)
 
-        # Pick the primary finger (closest to previous primary_pos if active)
         if primary_pos is not None and len(merged) > 1:
             px0, py0 = primary_pos
             merged.sort(key=lambda m: (m[1] - px0) ** 2 + (m[2] - py0) ** 2)
 
         _, px, py = merged[0]
+
+        # If we were holding a seam lift, seamlessly continue if Y matches
+        if hold_until is not None and primary_pos is not None:
+            if abs(py - primary_pos[1]) <= HOLD_MAX_DY:
+                hold_until = None
+            else:
+                # Far away Y: treat as a real new touch
+                hold_until = None
+                primary_tid = None
+
         if (
             primary_tid is None
             and last_seam_up is not None
@@ -221,16 +282,25 @@ def main():
         if primary_tid is None:
             primary_tid = alloc_tid()
         primary_pos = (px, py)
+        hold_until = None
 
         desired = {0: (primary_tid, px, py)}
-        # Additional truly separate fingers go on slots 1+
         for idx, (tid, x, y) in enumerate(merged[1:], start=1):
             desired[idx] = (tid, x, y)
         return desired
 
     try:
         while True:
-            buf = os.read(fd, EV_SZ * 32)
+            timeout = 0.02 if hold_until is not None else 0.5
+            r, _, _ = select.select([fd], [], [], timeout)
+            if not r:
+                if hold_until is not None and time.monotonic() >= hold_until:
+                    flush_output(build_output(force_check=True))
+                continue
+            try:
+                buf = os.read(fd, EV_SZ * 32)
+            except BlockingIOError:
+                continue
             if not buf:
                 break
             for off in range(0, len(buf) - (len(buf) % EV_SZ), EV_SZ):
@@ -249,42 +319,7 @@ def main():
                     elif code == ABS_MT_POSITION_Y:
                         ensure_slot(cur_slot)["y"] = val
                 elif typ == EV_SYN and code == SYN_REPORT:
-                    desired = build_output()
-                    changed = False
-                    for s in sorted(list(out_state.keys())):
-                        if s not in desired:
-                            if out_slot != s:
-                                emit(u, EV_ABS, ABS_MT_SLOT, s)
-                                out_slot = s
-                            emit(u, EV_ABS, ABS_MT_TRACKING_ID, -1)
-                            del out_state[s]
-                            changed = True
-                    for s in sorted(desired.keys()):
-                        tid, x, y = desired[s]
-                        prev = out_state.get(s)
-                        if prev == (tid, x, y):
-                            continue
-                        if out_slot != s:
-                            emit(u, EV_ABS, ABS_MT_SLOT, s)
-                            out_slot = s
-                        if prev is None or prev[0] != tid:
-                            emit(u, EV_ABS, ABS_MT_TRACKING_ID, tid)
-                        emit(u, EV_ABS, ABS_MT_POSITION_X, x)
-                        emit(u, EV_ABS, ABS_MT_POSITION_Y, y)
-                        out_state[s] = (tid, x, y)
-                        changed = True
-                    if desired:
-                        ps = min(desired.keys())
-                        _, px, py = desired[ps]
-                        emit(u, EV_ABS, ABS_X, px)
-                        emit(u, EV_ABS, ABS_Y, py)
-                    any_active = bool(desired)
-                    if any_active != btn_touch_down:
-                        btn_touch_down = any_active
-                        emit(u, EV_KEY, BTN_TOUCH, 1 if btn_touch_down else 0)
-                        changed = True
-                    if changed:
-                        emit(u, EV_SYN, SYN_REPORT, 0)
+                    flush_output(build_output())
     finally:
         try:
             fcntl.ioctl(u, UI_DEV_DESTROY)
