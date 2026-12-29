@@ -251,88 +251,66 @@ backlight_lm36274
 libcomposite
 EOF
 
-# Disable Pixel/Qualcomm/verity/A-B services that would hang on begonia
-log "Disabling oriole/gs101/A-B-specific services"
-for svc in \
-  wildos-usb-bridge.service \
-  wildos-ab-mark.service \
-  wildos-update.service \
-  wildos-verity.service \
-  pixel-firmware.service \
-  google-oriole-firmware.service \
-  fajita-sensor-files.service \
-  fajita-modem-files.service \
-  hexagonrpcd.service \
-  qbootctl.service \
-  rmtfs.service \
-  tqftpserv.service \
-  pd-mapper.service \
+# Prevent ANY unit from hanging boot forever (like droid-juicer.service "no limit")
+log "Setting strict systemd timeouts (DefaultTimeoutStartSec=15s)"
+mkdir -p "$ROOTFS/etc/systemd/system.conf.d"
+cat > "$ROOTFS/etc/systemd/system.conf.d/99-begonia.conf" <<'EOF'
+[Manager]
+DefaultTimeoutStartSec=15s
+DefaultTimeoutStopSec=10s
+DefaultDeviceTimeoutSec=15s
+EOF
+
+# Hard-mask Pixel/Qualcomm/OnePlus/verity/A-B/firewall/plymouth/USB-link services
+log "Hard-masking incompatible services via /dev/null"
+MASK_EXPLICIT=(
+  droid-juicer.service
+  wildos-usb-bridge.service
+  wildos-link-usb.service
+  wildos-ab-mark.service
+  wildos-update.service
+  wildos-verity.service
+  pixel-firmware.service
+  google-oriole-firmware.service
+  fajita-sensor-files.service
+  fajita-modem-files.service
+  hexagonrpcd.service
+  qbootctl.service
+  rmtfs.service
+  tqftpserv.service
+  pd-mapper.service
   systemd-cryptsetup@userdata.service
-do
-  rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/$svc" \
-        "$ROOTFS/etc/systemd/system/sysinit.target.wants/$svc" \
-        "$ROOTFS/etc/systemd/system/local-fs.target.wants/$svc" || true
+  nftables.service
+  ufw.service
+  firewalld.service
+  plymouth-start.service
+  plymouth-quit.service
+  plymouth-quit-wait.service
+  plymouth-read-write.service
+  plymouth-switch-root.service
+)
+MASK_RE='^(droid-juicer|hexagon|qbootctl|rmtfs|tqftpserv|pd-mapper|fajita|oriole|pixel|gs101|qcom|wildos-usb-bridge|wildos-link-usb|wildos-ab-mark|wildos-update|wildos-verity|systemd-cryptsetup@userdata|plymouth|nftables|ufw|firewalld).*\.(service|socket|target|timer)$'
+
+mkdir -p "$ROOTFS/etc/systemd/system"
+for svc in "${MASK_EXPLICIT[@]}"; do
+  rm -f "$ROOTFS/etc/systemd/system"/*.wants/"$svc" 2>/dev/null || true
+  ln -sf /dev/null "$ROOTFS/etc/systemd/system/$svc"
 done
 
-# The upstream USB helper is installed without its executable bit, although
-# systemd runs it directly. Wait for configfs and the begonia UDC before launch.
-LINK_USB_HELPER="$ROOTFS/usr/libexec/wildos/wildos-link-usb"
-LINK_USB_UNIT="$ROOTFS/usr/lib/systemd/system/wildos-link-usb.service"
-if [ ! -f "$LINK_USB_HELPER" ] || [ ! -f "$LINK_USB_UNIT" ]; then
-  echo "ERROR: Wild OS USB link helper or service is missing from the rootfs." >&2
-  exit 1
-fi
-chmod 0755 "$LINK_USB_HELPER"
-cat > "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia" <<'EOF'
-#!/bin/sh
-set -eu
-
-CONFIGFS=/sys/kernel/config
-configfs_wait_logged=0
-while ! mountpoint -q "$CONFIGFS"; do
-    if ! mount -t configfs configfs "$CONFIGFS" 2>/dev/null; then
-        if [ "$configfs_wait_logged" -eq 0 ]; then
-            echo "wildos-link-usb: waiting for configfs" >&2
-            configfs_wait_logged=1
-        fi
-        sleep 1
+# Auto-scan all unit directories and mask any remaining matching Qualcomm/Pixel/fajita units
+for dir in "$ROOTFS/usr/lib/systemd/system" "$ROOTFS/lib/systemd/system" "$ROOTFS/etc/systemd/system"; do
+  [ -d "$dir" ] || continue
+  while IFS= read -r -d '' unit_path; do
+    unit="$(basename "$unit_path")"
+    if [[ "$unit" =~ $MASK_RE ]]; then
+      rm -f "$ROOTFS/etc/systemd/system"/*.wants/"$unit" 2>/dev/null || true
+      ln -sf /dev/null "$ROOTFS/etc/systemd/system/$unit"
     fi
+  done < <(find "$dir" -maxdepth 1 \( -type f -o -type l \) -print0)
 done
 
-gadget_wait_logged=0
-while [ ! -d "$CONFIGFS/usb_gadget" ]; do
-    if [ "$gadget_wait_logged" -eq 0 ]; then
-        echo "wildos-link-usb: waiting for configfs USB gadget support" >&2
-        gadget_wait_logged=1
-    fi
-    sleep 1
-done
-
-udc_wait_logged=0
-while :; do
-    for controller in /sys/class/udc/*; do
-        if [ -e "$controller" ]; then
-            exec /usr/libexec/wildos/wildos-link-usb "$@"
-        fi
-    done
-    if [ "$udc_wait_logged" -eq 0 ]; then
-        echo "wildos-link-usb: waiting for USB device controller" >&2
-        udc_wait_logged=1
-    fi
-    sleep 1
-done
-EOF
-chmod 0755 "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia"
-mkdir -p "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d"
-cat > "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d/begonia.conf" <<'EOF'
-[Unit]
-After=systemd-modules-load.service
-
-[Service]
-ExecStart=
-ExecStart=/usr/libexec/wildos/wildos-link-usb-begonia
-RestartSec=30s
-EOF
+# Clean up any old wildos-link-usb drop-in so nothing references it
+rm -rf "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d"
 
 # Enable mediatek-wifi if copied
 if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
@@ -341,28 +319,32 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/mediatek-wifi.service"
 fi
 
-# Debug & bring-up: disable firewall, Plymouth splash, and enable SSH/getty
-log "Configuring verbose boot, disabling firewall & Plymouth, enabling SSH/getty"
-for svc in \
-  nftables.service \
-  ufw.service \
-  firewalld.service \
-  plymouth-start.service \
-  plymouth-quit.service \
-  plymouth-quit-wait.service \
-  plymouth-read-write.service \
-  plymouth-switch-root.service
+# Enable SSH (root / 00000000) and verify sshd binary exists
+log "Configuring SSH (root / 00000000) and tty1 getty"
+SSH_UNIT=""
+for cand in \
+  "$ROOTFS/usr/lib/systemd/system/ssh.service" \
+  "$ROOTFS/lib/systemd/system/ssh.service" \
+  "$ROOTFS/usr/lib/systemd/system/sshd.service" \
+  "$ROOTFS/lib/systemd/system/sshd.service"
 do
-  rm -f "$ROOTFS/etc/systemd/system/multi-user.target.wants/$svc" \
-        "$ROOTFS/etc/systemd/system/sysinit.target.wants/$svc" \
-        "$ROOTFS/etc/systemd/system/local-fs.target.wants/$svc" || true
-  ln -sf /dev/null "$ROOTFS/etc/systemd/system/$svc" 2>/dev/null || true
+  if [ -f "$cand" ] || [ -L "$cand" ]; then
+    SSH_UNIT="$cand"
+    break
+  fi
 done
-
-# Enable SSH if present, allow root login, and set root password to 00000000
-if [ -f "$ROOTFS/usr/lib/systemd/system/ssh.service" ] || [ -f "$ROOTFS/lib/systemd/system/ssh.service" ]; then
+if [ -n "$SSH_UNIT" ]; then
+  SSH_NAME="$(basename "$SSH_UNIT")"
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
-  ln -sf /usr/lib/systemd/system/ssh.service "$ROOTFS/etc/systemd/system/multi-user.target.wants/ssh.service"
+  ln -sf "/usr/lib/systemd/system/$SSH_NAME" "$ROOTFS/etc/systemd/system/multi-user.target.wants/$SSH_NAME"
+  log "Enabled SSH unit: $SSH_NAME"
+else
+  log "WARNING: No ssh.service/sshd.service unit found in rootfs!"
+fi
+if [ -x "$ROOTFS/usr/sbin/sshd" ] || [ -x "$ROOTFS/sbin/sshd" ]; then
+  log "Verified sshd binary present"
+else
+  log "WARNING: sshd binary NOT found in rootfs!"
 fi
 if [ -d "$ROOTFS/etc/ssh" ]; then
   mkdir -p "$ROOTFS/etc/ssh/sshd_config.d"
@@ -381,6 +363,16 @@ if [ -f "$ROOTFS/usr/lib/systemd/system/getty@.service" ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/getty.target.wants"
   ln -sf /usr/lib/systemd/system/getty@.service "$ROOTFS/etc/systemd/system/getty.target.wants/getty@tty1.service"
 fi
+
+# Audit: print masked units and remaining enabled services in build log
+log "AUDIT: Masked units in /etc/systemd/system:"
+find "$ROOTFS/etc/systemd/system" -maxdepth 1 -type l -lname /dev/null -printf "  MASKED: %f\n" | sort || true
+log "AUDIT: Remaining enabled units in *.wants:"
+for w in "$ROOTFS/etc/systemd/system"/*.wants; do
+  [ -d "$w" ] || continue
+  echo "  [$(basename "$w")]"
+  ls -1 "$w" | sed 's/^/    - /'
+done
 
 # Write clean /etc/fstab matching begonia-linux native pmOS_boot/pmOS_root UUIDs
 cat > "$ROOTFS/etc/fstab" <<'EOF'
