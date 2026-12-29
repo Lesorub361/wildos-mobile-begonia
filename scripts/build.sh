@@ -483,14 +483,21 @@ LC_ALL=ru_RU.UTF-8
 LOCEOF
 ln -sf /etc/default/locale "$ROOTFS/etc/locale.conf" 2>/dev/null || cp "$ROOTFS/etc/default/locale" "$ROOTFS/etc/locale.conf"
 
-# Configure foot terminal padding to clear the waterdrop notch & status bar
+# Configure foot terminal padding and safe GTK4 headerbar top inset for the notch
 if [ -d "$ROOTFS/home/wild" ]; then
-  mkdir -p "$ROOTFS/home/wild/.config/foot"
+  mkdir -p "$ROOTFS/home/wild/.config/foot" "$ROOTFS/home/wild/.config/gtk-4.0"
   cat > "$ROOTFS/home/wild/.config/foot/foot.ini" <<'FOOTEOF'
 [main]
 font=monospace:size=10
 pad=10x44
 FOOTEOF
+  cat > "$ROOTFS/home/wild/.config/gtk-4.0/gtk.css" <<'CSSEOF'
+headerbar,
+.titlebar {
+    padding-top: 34px;
+    min-height: 78px;
+}
+CSSEOF
   chown -R 1000:1000 "$ROOTFS/home/wild/.config"
 fi
 

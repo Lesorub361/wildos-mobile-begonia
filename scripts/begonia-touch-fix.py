@@ -26,8 +26,8 @@ X_SPLIT = 550
 BAND_LO = 525
 BAND_HI = 580
 
-SEAM_L_LO, SEAM_L_HI = 450, 520
-SEAM_R_LO, SEAM_R_HI = 560, 630
+SEAM_L_LO, SEAM_L_HI = 420, 525
+SEAM_R_LO, SEAM_R_HI = 555, 660
 SEAM_MAX_DY = 260
 
 # Anti-bounce guard after a complete lift inside the seam
