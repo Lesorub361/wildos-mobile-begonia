@@ -333,7 +333,12 @@ if [ ! -x "$ROOTFS/usr/sbin/sshd" ] && [ ! -x "$ROOTFS/sbin/sshd" ]; then
   mount --bind /dev/pts "$ROOTFS/dev/pts"
   mount -t proc proc "$ROOTFS/proc"
   mount -t sysfs sysfs "$ROOTFS/sys"
-  cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || true
+  ORIG_RESOLV_LINK=""
+  if [ -L "$ROOTFS/etc/resolv.conf" ]; then
+    ORIG_RESOLV_LINK="$(readlink "$ROOTFS/etc/resolv.conf")"
+  fi
+  rm -f "$ROOTFS/etc/resolv.conf"
+  cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf" || printf "nameserver 1.1.1.1\nnameserver 8.8.8.8\n" > "$ROOTFS/etc/resolv.conf"
   QEMU_BIN=""
   for qb in /usr/bin/qemu-aarch64-static /usr/bin/qemu-aarch64; do
     if [ -x "$qb" ]; then
@@ -346,6 +351,10 @@ if [ ! -x "$ROOTFS/usr/sbin/sshd" ] && [ ! -x "$ROOTFS/sbin/sshd" ]; then
   fi
   chroot "$ROOTFS" /bin/sh -c 'DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-server && apt-get clean && rm -rf /var/lib/apt/lists/*'
   rm -f "$ROOTFS/usr/bin/qemu-aarch64-static"
+  if [ -n "$ORIG_RESOLV_LINK" ]; then
+    rm -f "$ROOTFS/etc/resolv.conf"
+    ln -sf "$ORIG_RESOLV_LINK" "$ROOTFS/etc/resolv.conf"
+  fi
   umount "$ROOTFS/sys" "$ROOTFS/proc" "$ROOTFS/dev/pts" "$ROOTFS/dev" || true
 fi
 
