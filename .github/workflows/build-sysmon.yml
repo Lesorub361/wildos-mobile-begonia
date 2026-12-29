@@ -1,0 +1,69 @@
+name: Build Rust begonia-sysmon daemon (arm64)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'sysmon/**'
+      - '.github/workflows/build-sysmon.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-sysmon:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Build begonia-sysmon (release)
+        run: |
+          cd sysmon
+          cargo build --release
+          ls -lh target/release/begonia-sysmon
+
+      - name: Package .deb
+        run: |
+          mkdir -p pkg/DEBIAN pkg/usr/local/bin pkg/etc/systemd/system
+          install -m 0755 sysmon/target/release/begonia-sysmon pkg/usr/local/bin/begonia-sysmon
+          install -m 0644 sysmon/begonia-sysmon.service pkg/etc/systemd/system/begonia-sysmon.service
+          cat > pkg/DEBIAN/control <<'EOF'
+          Package: begonia-sysmon
+          Version: 0.1.0
+          Architecture: arm64
+          Maintainer: Lesorub361
+          Description: Lightweight Rust CPU/GPU/RAM/app-scope monitor daemon for begonia
+          EOF
+          cat > pkg/DEBIAN/postinst <<'EOF'
+          #!/bin/sh
+          set -e
+          systemctl daemon-reload >/dev/null 2>&1 || true
+          systemctl enable --now begonia-sysmon.service >/dev/null 2>&1 || true
+          EOF
+          chmod 0755 pkg/DEBIAN/postinst
+          dpkg-deb --build pkg begonia-sysmon_0.1.0_arm64.deb
+          ls -lh begonia-sysmon_0.1.0_arm64.deb
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-sysmon-arm64
+          path: begonia-sysmon_0.1.0_arm64.deb
+          retention-days: 14
+
+      - name: Publish to ota-debs release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ota-debs
+          files: begonia-sysmon_0.1.0_arm64.deb
+          prerelease: true

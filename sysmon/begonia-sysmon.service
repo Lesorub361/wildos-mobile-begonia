@@ -1,0 +1,14 @@
+[Unit]
+Description=Begonia lightweight Rust system monitor daemon (CPU/GPU/RAM/app scopes)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-sysmon
+Restart=always
+RestartSec=2
+RuntimeDirectory=begonia-sysmon
+RuntimeDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target
