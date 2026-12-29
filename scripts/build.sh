@@ -15,7 +15,16 @@ WILDOS_URL="https://github.com/wildorigins/wildos-mobile/releases/download/${WIL
 log() { echo "===> $*"; }
 
 log "Checking system tools"
-which simg2img img2simg fsck.erofs mkfs.ext4 cpio gzip unzip curl python3 || true
+for tool in \
+  git curl unzip file simg2img img2simg fsck.erofs mkfs.ext4 e2fsck \
+  sfdisk fdisk losetup partprobe lsblk mount mountpoint sudo python3 \
+  openssl sha256sum
+do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "ERROR: Required tool '$tool' is not installed." >&2
+    exit 1
+  fi
+done
 
 log "Downloading AOSP mkbootimg tools"
 rm -rf "$WORK/mkbootimg"
@@ -239,6 +248,7 @@ cat > "$ROOTFS/etc/modules-load.d/begonia-wildos.conf" <<'EOF'
 panfrost
 novatek_nvt_ts_spi
 backlight_lm36274
+libcomposite
 EOF
 
 # Disable Pixel/Qualcomm/verity/A-B services that would hang on begonia
@@ -263,6 +273,66 @@ do
         "$ROOTFS/etc/systemd/system/sysinit.target.wants/$svc" \
         "$ROOTFS/etc/systemd/system/local-fs.target.wants/$svc" || true
 done
+
+# The upstream USB helper is installed without its executable bit, although
+# systemd runs it directly. Wait for configfs and the begonia UDC before launch.
+LINK_USB_HELPER="$ROOTFS/usr/libexec/wildos/wildos-link-usb"
+LINK_USB_UNIT="$ROOTFS/usr/lib/systemd/system/wildos-link-usb.service"
+if [ ! -f "$LINK_USB_HELPER" ] || [ ! -f "$LINK_USB_UNIT" ]; then
+  echo "ERROR: Wild OS USB link helper or service is missing from the rootfs." >&2
+  exit 1
+fi
+chmod 0755 "$LINK_USB_HELPER"
+cat > "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia" <<'EOF'
+#!/bin/sh
+set -eu
+
+CONFIGFS=/sys/kernel/config
+configfs_wait_logged=0
+while ! mountpoint -q "$CONFIGFS"; do
+    if ! mount -t configfs configfs "$CONFIGFS" 2>/dev/null; then
+        if [ "$configfs_wait_logged" -eq 0 ]; then
+            echo "wildos-link-usb: waiting for configfs" >&2
+            configfs_wait_logged=1
+        fi
+        sleep 1
+    fi
+done
+
+gadget_wait_logged=0
+while [ ! -d "$CONFIGFS/usb_gadget" ]; do
+    if [ "$gadget_wait_logged" -eq 0 ]; then
+        echo "wildos-link-usb: waiting for configfs USB gadget support" >&2
+        gadget_wait_logged=1
+    fi
+    sleep 1
+done
+
+udc_wait_logged=0
+while :; do
+    for controller in /sys/class/udc/*; do
+        if [ -e "$controller" ]; then
+            exec /usr/libexec/wildos/wildos-link-usb "$@"
+        fi
+    done
+    if [ "$udc_wait_logged" -eq 0 ]; then
+        echo "wildos-link-usb: waiting for USB device controller" >&2
+        udc_wait_logged=1
+    fi
+    sleep 1
+done
+EOF
+chmod 0755 "$ROOTFS/usr/libexec/wildos/wildos-link-usb-begonia"
+mkdir -p "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d"
+cat > "$ROOTFS/etc/systemd/system/wildos-link-usb.service.d/begonia.conf" <<'EOF'
+[Unit]
+After=systemd-modules-load.service
+
+[Service]
+ExecStart=
+ExecStart=/usr/libexec/wildos/wildos-link-usb-begonia
+RestartSec=30s
+EOF
 
 # Enable mediatek-wifi if copied
 if [ -f "$ROOTFS/usr/lib/systemd/system/mediatek-wifi.service" ]; then
