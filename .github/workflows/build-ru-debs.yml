@@ -38,6 +38,7 @@ jobs:
             /tmp/wildos-mobile/packages/wild-settings/qml/HomePage.qml \
             /tmp/wildos-mobile/packages/wild-keyboard/qml \
             /tmp/wildos-mobile/packages/wild-keyboard/qml/Layouts.js
+          python3 scripts/patch-wild-shell-sysmon.py /tmp/wildos-mobile/packages/wild-shell
 
       - name: Build wild-ui, wild-shell, wild-settings, wild-keyboard (.deb)
         run: |
