@@ -188,6 +188,30 @@ RU_MAP = {
     "Gestures": "Жесты",
     "Accessibility": "Спец. возможности",
     "System": "Система",
+    "Network and internet": "Сеть и интернет",
+    "Connected devices": "Подключённые устройства",
+    "Apps and notifications": "Приложения и уведомления",
+    "Notifications": "Уведомления",
+    "Wallpaper and style": "Обои и стиль",
+    "Wallpaper & style": "Обои и стиль",
+    "Display and brightness": "Экран и яркость",
+    "Sound and vibration": "Звук и вибрация",
+    "Hotspot and tethering": "Точка доступа и модем",
+    "Data Saver": "Экономия трафика",
+    "Private DNS": "Частный DNS",
+    "VPN": "VPN",
+    "Connection preferences": "Параметры подключения",
+    "Safety and emergency": "Безопасность и ЧС",
+    "Security and privacy": "Безопасность и защита",
+    "Accounts": "Аккаунты",
+    "Passwords and accounts": "Пароли и аккаунты",
+    "Desktop mode": "Режим рабочего стола",
+    "Wild OS PC": "ПК с Wild OS",
+    "Backup and restore": "Резервная копия",
+    "Reset options": "Сброс настроек",
+    "Software update": "Обновление системы",
+    "System update": "Обновление системы",
+    "Developer options": "Для разработчиков",
     "Updates": "Обновления",
     "Software updates": "Обновления системы",
     "Check for updates": "Проверить обновления",
@@ -239,7 +263,7 @@ RU_MAP = {
 }
 
 PROP_NAMES = (
-    "text|title|subtitle|placeholderText|label|description|heading|summary|"
+    "text|title|subtitle|placeholder|placeholderText|label|description|heading|summary|"
     "buttonText|confirmText|cancelText|okText|emptyTitle|emptyText|caption|hint"
 )
 PROP_RE = re.compile(
@@ -278,6 +302,56 @@ def translate_dir(path):
     print(f"{path}: changed {files_changed} files, {repls} strings")
 
 
+def patch_settings_tree(tree_js):
+    if not os.path.isfile(tree_js):
+        return
+    with open(tree_js, "r", encoding="utf-8") as f:
+        src = f.read()
+    count = 0
+
+    def tr_title(m):
+        nonlocal count
+        prefix, val, suffix = m.group(1), m.group(2), m.group(3)
+        if val in RU_MAP:
+            count += 1
+            return prefix + RU_MAP[val] + suffix
+        return m.group(0)
+
+    # Translate "title": "..." fields
+    src = re.sub(r'("title"\s*:\s*")([^"\\]+)(")', tr_title, src)
+    # Translate nav/link/tog/val/rad/sld/hdr row labels (first quoted arg after row type)
+    # Skip "btn" so TreeStore.buttons lookup keys remain intact.
+    row_re = re.compile(r'(\[\s*"(?:nav|link|tog|val|sld|hdr)"\s*,\s*")([^"\\]+)(")')
+    src = row_re.sub(tr_title, src)
+    # Translate simple status defaults in nav/val rows ("Off", "On", "None", "Automatic", etc.)
+    def tr_status(m):
+        nonlocal count
+        val = m.group(2)
+        if val in ("Off", "On", "None", "Automatic", "Default", "Unknown", "Connected", "Disconnected", "Not connected"):
+            count += 1
+            return m.group(1) + RU_MAP[val] + m.group(3)
+        return m.group(0)
+
+    src = re.sub(r'(,\s*")([^"\\]+)("\s*,\s*")', tr_status, src)
+    with open(tree_js, "w", encoding="utf-8") as f:
+        f.write(src)
+    print(f"Patched {count} Russian strings into {tree_js}")
+
+
+def patch_homepage_updates(homepage_qml):
+    if not os.path.isfile(homepage_qml):
+        return
+    with open(homepage_qml, "r", encoding="utf-8") as f:
+        src = f.read()
+    old = '["modes", "desktop", "system", "about"]'
+    new = '["modes", "desktop", "system", "updates", "about"]'
+    if old in src:
+        src = src.replace(old, new)
+        with open(homepage_qml, "w", encoding="utf-8") as f:
+            f.write(src)
+        print(f"Added top-level 'updates' entry to {homepage_qml}")
+
+
 def patch_keyboard_layouts(layouts_js):
     if not os.path.isfile(layouts_js):
         return
@@ -308,3 +382,7 @@ if __name__ == "__main__":
             translate_dir(d)
         elif os.path.isfile(d) and d.endswith("Layouts.js"):
             patch_keyboard_layouts(d)
+        elif os.path.isfile(d) and d.endswith("settings-tree.js"):
+            patch_settings_tree(d)
+        elif os.path.isfile(d) and d.endswith("HomePage.qml"):
+            patch_homepage_updates(d)

@@ -34,6 +34,8 @@ jobs:
           python3 scripts/translate-wild-ru.py \
             /tmp/wildos-mobile/packages/wild-shell/qml \
             /tmp/wildos-mobile/packages/wild-settings/qml \
+            /tmp/wildos-mobile/packages/wild-settings/qml/settings-tree.js \
+            /tmp/wildos-mobile/packages/wild-settings/qml/HomePage.qml \
             /tmp/wildos-mobile/packages/wild-keyboard/qml \
             /tmp/wildos-mobile/packages/wild-keyboard/qml/Layouts.js
 
