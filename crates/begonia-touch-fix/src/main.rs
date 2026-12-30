@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 const X_MAX: i32 = 1079;
 const Y_MAX: i32 = 2339;
 const X_SPLIT: i32 = 550;
-const BAND_LO: i32 = 525;
-const BAND_HI: i32 = 580;
+const BAND_LO: i32 = 490;
+const BAND_HI: i32 = 605;
 
 const SEAM_L_LO: i32 = 420;
 const SEAM_L_HI: i32 = 525;
@@ -16,8 +16,11 @@ const SEAM_R_LO: i32 = 555;
 const SEAM_R_HI: i32 = 660;
 const SEAM_MAX_DY: i32 = 260;
 
-// Tuned lower than the old Python script (75ms/250ms) so center typing feels crisp
-const HOLD_DUR: Duration = Duration::from_millis(45);
+// Measured on 11,196-sample diagnostic:
+// - Seam dropout cluster is 56-57ms -> HOLD_SEAM_DUR = 70ms eliminates all seam breaks
+// - Single dropped frame anywhere (edges/bottom) is 8-9ms -> HOLD_FRAME_DUR = 18ms
+const HOLD_SEAM_DUR: Duration = Duration::from_millis(70);
+const HOLD_FRAME_DUR: Duration = Duration::from_millis(18);
 const HOLD_X_LO: i32 = 410;
 const HOLD_X_HI: i32 = 680;
 const HOLD_MAX_DY: i32 = 220;
@@ -290,12 +293,15 @@ impl State {
 
         if active.is_empty() {
             if let (Some(tid), Some((px, py))) = (self.primary_tid, self.primary_pos) {
-                if (HOLD_X_LO..=HOLD_X_HI).contains(&px) {
-                    let deadline = *self.hold_until.get_or_insert(now + HOLD_DUR);
-                    if now < deadline {
-                        desired[0] = Some(OutSlot { tid, x: px, y: py });
-                        return desired;
-                    }
+                let dur = if (HOLD_X_LO..=HOLD_X_HI).contains(&px) {
+                    HOLD_SEAM_DUR
+                } else {
+                    HOLD_FRAME_DUR
+                };
+                let deadline = *self.hold_until.get_or_insert(now + dur);
+                if now < deadline {
+                    desired[0] = Some(OutSlot { tid, x: px, y: py });
+                    return desired;
                 }
                 if (BOUNCE_X_LO..=BOUNCE_X_HI).contains(&px) {
                     self.last_seam_up = Some((now, px, py));
