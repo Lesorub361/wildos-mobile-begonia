@@ -51,8 +51,13 @@ fn read_mem_mb() -> (u64, u64, u64) {
 }
 
 fn read_gpu() -> (u64, u64, u64) {
-    let cur = read_u64("/sys/class/devfreq/13040000.gpu/cur_freq").unwrap_or(0);
     let max = read_u64("/sys/class/devfreq/13040000.gpu/max_freq").unwrap_or(900_000_000);
+    let status = read_trim("/sys/devices/platform/soc/13040000.gpu/power/runtime_status")
+        .unwrap_or_default();
+    if status == "suspended" {
+        return (0, max / 1_000_000, 0);
+    }
+    let cur = read_u64("/sys/class/devfreq/13040000.gpu/cur_freq").unwrap_or(0);
     let pct = if max > 0 { (cur * 100) / max } else { 0 };
     (cur / 1_000_000, max / 1_000_000, pct.min(100))
 }
