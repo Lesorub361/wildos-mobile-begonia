@@ -1,0 +1,13 @@
+[Unit]
+Description=Begonia PSI memory pressure guard (Rust)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-psi-oom
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-950
+
+[Install]
+WantedBy=multi-user.target

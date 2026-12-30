@@ -1,0 +1,8 @@
+[package]
+name = "begonia-psi-oom"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "begonia-psi-oom"
+path = "src/main.rs"

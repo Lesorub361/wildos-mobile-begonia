@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = [
+    "sysmon",
+    "crates/begonia-boost",
+    "crates/begonia-psi-oom",
+]
