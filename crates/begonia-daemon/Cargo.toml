@@ -1,0 +1,8 @@
+[package]
+name = "begonia-daemon"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "begonia-daemon"
+path = "src/main.rs"

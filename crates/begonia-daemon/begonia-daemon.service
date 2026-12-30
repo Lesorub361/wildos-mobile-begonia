@@ -1,0 +1,13 @@
+[Unit]
+Description=Begonia unified hardware super-daemon (Rust)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-daemon
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

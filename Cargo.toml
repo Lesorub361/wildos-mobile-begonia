@@ -4,6 +4,7 @@ members = [
     "sysmon",
     "crates/begonia-boost",
     "crates/begonia-psi-oom",
+    "crates/begonia-daemon",
 ]
 
 [profile.release]

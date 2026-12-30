@@ -31,7 +31,7 @@ jobs:
       - name: Build Rust workspace (release)
         run: |
           cargo build --workspace --release
-          ls -lh target/release/begonia-sysmon target/release/begonia-boost target/release/begonia-psi-oom
+          ls -lh target/release/begonia-sysmon target/release/begonia-boost target/release/begonia-psi-oom target/release/begonia-daemon
 
       - name: Package .deb files
         run: |
@@ -69,6 +69,8 @@ jobs:
             "Lightweight Rust Big.LITTLE touch scheduler for begonia (Cortex-A76 boost)"
           pack_deb "begonia-psi-oom" "0.1.0" "crates/begonia-psi-oom/begonia-psi-oom.service" \
             "Lightweight Rust PSI memory pressure guard for begonia"
+          pack_deb "begonia-daemon" "0.1.0" "crates/begonia-daemon/begonia-daemon.service" \
+            "Lightweight Rust unified hardware super-daemon (backlight, LED, power profiles, UDS IPC)"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
