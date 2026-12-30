@@ -1,0 +1,13 @@
+[Unit]
+Description=Begonia in-RAM ring-buffer logger (Rust)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-logd
+Restart=always
+RestartSec=2
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

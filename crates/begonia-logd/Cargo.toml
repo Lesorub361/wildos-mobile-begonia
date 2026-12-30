@@ -1,0 +1,8 @@
+[package]
+name = "begonia-logd"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "begonia-logd"
+path = "src/main.rs"

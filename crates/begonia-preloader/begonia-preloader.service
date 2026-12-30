@@ -1,0 +1,11 @@
+[Unit]
+Description=Begonia .desktop index cache and posix_fadvise preloader (Rust)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/begonia-preloader
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

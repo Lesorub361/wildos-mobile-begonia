@@ -5,6 +5,9 @@ members = [
     "crates/begonia-boost",
     "crates/begonia-psi-oom",
     "crates/begonia-daemon",
+    "crates/begonia-logd",
+    "crates/begonia-preloader",
+    "crates/begonia-sandbox",
 ]
 
 [profile.release]

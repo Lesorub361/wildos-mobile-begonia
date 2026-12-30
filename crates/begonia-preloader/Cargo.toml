@@ -1,0 +1,8 @@
+[package]
+name = "begonia-preloader"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "begonia-preloader"
+path = "src/main.rs"

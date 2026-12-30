@@ -43,12 +43,15 @@ jobs:
             target/aarch64-unknown-linux-gnu/release/begonia-sysmon \
             target/aarch64-unknown-linux-gnu/release/begonia-boost \
             target/aarch64-unknown-linux-gnu/release/begonia-psi-oom \
-            target/aarch64-unknown-linux-gnu/release/begonia-daemon
+            target/aarch64-unknown-linux-gnu/release/begonia-daemon \
+            target/aarch64-unknown-linux-gnu/release/begonia-logd \
+            target/aarch64-unknown-linux-gnu/release/begonia-preloader \
+            target/aarch64-unknown-linux-gnu/release/begonia-sandbox
 
       - name: Package .deb files
         run: |
           OUT="target/aarch64-unknown-linux-gnu/release"
-          pack_deb() {
+          pack_svc_deb() {
             local name="$1"
             local ver="$2"
             local svc="$3"
@@ -73,17 +76,42 @@ jobs:
           EOF
             chmod 0755 "$dir/DEBIAN/postinst"
             dpkg-deb --build "$dir" "${name}_${ver}_arm64.deb"
-            ls -lh "${name}_${ver}_arm64.deb"
           }
 
-          pack_deb "begonia-sysmon" "0.1.0" "sysmon/begonia-sysmon.service" \
+          pack_cli_deb() {
+            local name="$1"
+            local ver="$2"
+            local desc="$3"
+            local dir="pkg_${name}"
+            rm -rf "$dir"
+            mkdir -p "$dir/DEBIAN" "$dir/usr/local/bin"
+            install -m 0755 "${OUT}/${name}" "$dir/usr/local/bin/${name}"
+            cat > "$dir/DEBIAN/control" <<EOF
+          Package: ${name}
+          Version: ${ver}
+          Architecture: arm64
+          Maintainer: Lesorub361
+          Description: ${desc}
+          EOF
+            dpkg-deb --build "$dir" "${name}_${ver}_arm64.deb"
+          }
+
+          pack_svc_deb "begonia-sysmon" "0.1.0" "sysmon/begonia-sysmon.service" \
             "Lightweight Rust CPU/GPU/RAM/app-scope monitor daemon for begonia"
-          pack_deb "begonia-boost" "0.1.0" "crates/begonia-boost/begonia-boost.service" \
+          pack_svc_deb "begonia-boost" "0.1.0" "crates/begonia-boost/begonia-boost.service" \
             "Lightweight Rust Big.LITTLE touch scheduler for begonia (Cortex-A76 boost)"
-          pack_deb "begonia-psi-oom" "0.1.0" "crates/begonia-psi-oom/begonia-psi-oom.service" \
+          pack_svc_deb "begonia-psi-oom" "0.1.0" "crates/begonia-psi-oom/begonia-psi-oom.service" \
             "Lightweight Rust PSI memory pressure guard for begonia"
-          pack_deb "begonia-daemon" "0.1.0" "crates/begonia-daemon/begonia-daemon.service" \
+          pack_svc_deb "begonia-daemon" "0.1.0" "crates/begonia-daemon/begonia-daemon.service" \
             "Lightweight Rust unified hardware super-daemon (backlight, LED, power profiles, UDS IPC)"
+          pack_svc_deb "begonia-logd" "0.1.0" "crates/begonia-logd/begonia-logd.service" \
+            "Lightweight Rust 8MB in-RAM ring-buffer logger with charger-only flush"
+          pack_svc_deb "begonia-preloader" "0.1.0" "crates/begonia-preloader/begonia-preloader.service" \
+            "Lightweight Rust .desktop index cache and posix_fadvise preloader"
+          pack_cli_deb "begonia-sandbox" "0.1.0" \
+            "Lightweight Rust Landlock LSM + no_new_privs sandbox launcher"
+
+          ls -lh begonia-*_0.1.0_arm64.deb
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
