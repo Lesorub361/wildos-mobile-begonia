@@ -5,3 +5,10 @@ members = [
     "crates/begonia-boost",
     "crates/begonia-psi-oom",
 ]
+
+[profile.release]
+opt-level = "z"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

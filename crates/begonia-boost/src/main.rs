@@ -104,7 +104,7 @@ fn main() {
                         continue;
                     }
                     guard = cvar.wait(guard).unwrap();
-                    let _ = guard;
+                    drop(guard);
                 }
                 Some(deadline) => {
                     let now = Instant::now();
