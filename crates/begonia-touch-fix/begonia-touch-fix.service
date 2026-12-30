@@ -1,0 +1,16 @@
+[Unit]
+Description=Begonia split-Y touchscreen fix (Rust evdev -> uinput)
+Before=greetd.service
+After=systemd-udev-settle.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/begonia-touch-fix
+Restart=always
+RestartSec=1
+CPUSchedulingPolicy=fifo
+CPUSchedulingPriority=50
+OOMScoreAdjust=-900
+
+[Install]
+WantedBy=multi-user.target

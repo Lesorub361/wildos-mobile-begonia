@@ -1,0 +1,8 @@
+[package]
+name = "begonia-touch-fix"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "begonia-touch-fix"
+path = "src/main.rs"

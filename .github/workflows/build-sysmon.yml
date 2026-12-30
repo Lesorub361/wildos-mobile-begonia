@@ -46,7 +46,8 @@ jobs:
             target/aarch64-unknown-linux-gnu/release/begonia-daemon \
             target/aarch64-unknown-linux-gnu/release/begonia-logd \
             target/aarch64-unknown-linux-gnu/release/begonia-preloader \
-            target/aarch64-unknown-linux-gnu/release/begonia-sandbox
+            target/aarch64-unknown-linux-gnu/release/begonia-sandbox \
+            target/aarch64-unknown-linux-gnu/release/begonia-touch-fix
 
       - name: Package .deb files
         run: |
@@ -108,6 +109,8 @@ jobs:
             "Lightweight Rust 8MB in-RAM ring-buffer logger with charger-only flush"
           pack_svc_deb "begonia-preloader" "0.1.0" "crates/begonia-preloader/begonia-preloader.service" \
             "Lightweight Rust .desktop index cache and posix_fadvise preloader"
+          pack_svc_deb "begonia-touch-fix" "0.1.0" "crates/begonia-touch-fix/begonia-touch-fix.service" \
+            "Lightweight Rust split-Y touchscreen daemon replacing python3 begonia-touch-fix.py"
           pack_cli_deb "begonia-sandbox" "0.1.0" \
             "Lightweight Rust Landlock LSM + no_new_privs sandbox launcher"
 

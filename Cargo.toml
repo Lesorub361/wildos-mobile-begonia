@@ -8,6 +8,7 @@ members = [
     "crates/begonia-logd",
     "crates/begonia-preloader",
     "crates/begonia-sandbox",
+    "crates/begonia-touch-fix",
 ]
 
 [profile.release]
