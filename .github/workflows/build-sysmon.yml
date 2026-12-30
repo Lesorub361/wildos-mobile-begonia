@@ -14,27 +14,40 @@ permissions:
 
 jobs:
   build-rust-workspace:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
+      - name: Install ARM64 cross-compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Install Rust toolchain + aarch64 target
         run: |
           if ! command -v cargo >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
+          rustup target add aarch64-unknown-linux-gnu
 
-      - name: Build Rust workspace (release)
+      - name: Build Rust workspace (release, arm64)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
         run: |
-          cargo build --workspace --release
-          ls -lh target/release/begonia-sysmon target/release/begonia-boost target/release/begonia-psi-oom target/release/begonia-daemon
+          cargo build --workspace --release --target aarch64-unknown-linux-gnu
+          ls -lh \
+            target/aarch64-unknown-linux-gnu/release/begonia-sysmon \
+            target/aarch64-unknown-linux-gnu/release/begonia-boost \
+            target/aarch64-unknown-linux-gnu/release/begonia-psi-oom \
+            target/aarch64-unknown-linux-gnu/release/begonia-daemon
 
       - name: Package .deb files
         run: |
+          OUT="target/aarch64-unknown-linux-gnu/release"
           pack_deb() {
             local name="$1"
             local ver="$2"
@@ -43,7 +56,7 @@ jobs:
             local dir="pkg_${name}"
             rm -rf "$dir"
             mkdir -p "$dir/DEBIAN" "$dir/usr/local/bin" "$dir/etc/systemd/system"
-            install -m 0755 "target/release/${name}" "$dir/usr/local/bin/${name}"
+            install -m 0755 "${OUT}/${name}" "$dir/usr/local/bin/${name}"
             install -m 0644 "$svc" "$dir/etc/systemd/system/${name}.service"
             cat > "$dir/DEBIAN/control" <<EOF
           Package: ${name}
