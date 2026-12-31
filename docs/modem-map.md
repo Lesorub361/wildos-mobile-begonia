@@ -1,0 +1,67 @@
+# MediaTek MT6785 Modem (`begonia`) Hardware Map (Linux 7.4)
+
+Read-only inventory captured from the live Redmi Note 8 Pro (`wildos-begonia`, Linux `7.4.0 #10-postmarketos-mediatek-mt6785`).
+**Do NOT overwrite** `nvram`, `nvdata`, `nvcfg`, `protect1`, or `protect2` (they contain IMEI and RF calibrations).
+
+## 1. Current Status on Mainline Linux 7.4
+
+- `mmcli -L`: `No modems were found`
+- No `/dev/ccci*`, `/dev/md*`, or `/dev/wwan*` device nodes exist.
+- Mainline Linux has no MediaTek `eccci` / `md1img` remoteproc driver.
+- Upstream porting reference (`eyesblue/begonia-linux`, `docs/porting/NOT-SUPPORTED.md`, **NS-01**):
+  - Regulators `vmodem`, `vsram_md`, `vaud18`, `vrf18`, `vbif28`, `vapu` are intentionally kept **`always-on`**.
+  - Disabling `vmodem` causes an SoC reset loop ~30s after boot.
+
+## 2. Reserved Memory (`DT /reserved-memory/`)
+
+| Node | Base Address | Size |
+| --- | --- | --- |
+| `mblock-18-ccci_tag_mem` | `0x00bff60000` | `0x00010000` (`0.06 MiB`) |
+| `mblock-19-md_mem_usage` | `0x00ac000000` | `0x10000000` (`256.00 MiB`) |
+| `mblock-20-ap_md_nc_smem` | `0x008e000000` | `0x01770000` (`23.44 MiB`) |
+| `mblock-21-ap_md_c_smem` | `0x008c000000` | `0x00d80000` (`13.50 MiB`) |
+
+## 3. Modem & Calibration Partitions
+
+| Partition | Block Device | Size | Notes |
+| --- | --- | --- | --- |
+| `md1img` | `/dev/sdc19` | `157286400` (`150.0 MiB`) | Modem firmware image (`MTK_IMG_HDR`) |
+| `nvram` | `/dev/sdc18` | `67108864` (`64.0 MiB`) | Calibration / IMEI (backup only!) |
+| `nvdata` | `/dev/sdc8` | `67108864` (`64.0 MiB`) | NVRAM data (backup only!) |
+| `nvcfg` | `/dev/sdc7` | `33554432` (`32.0 MiB`) | NVRAM config (backup only!) |
+| `protect1` | `/dev/sdc11` | `8388608` (`8.0 MiB`) | Protected calibration data |
+| `protect2` | `/dev/sdc12` | `8388608` (`8.0 MiB`) | Protected calibration data |
+| `scp1` / `scp2` | `/dev/sdc23` / `sdc24` | — | Sensor Hub coprocessor firmware |
+| `spmfw` | `/dev/sdc21` | — | System Power Manager firmware |
+| `sspm_1` / `sspm_2` | `/dev/sdc25` / `sdc26` | — | Secure System Power Manager firmware |
+| `tee1` / `tee2` | `/dev/sdc37` / `sdc38` | — | TrustZone / TEE |
+
+## 4. `md1img` First Header (`0x00..0x1f`)
+
+```text
+000000 88 16 88 58 10 26 8b 01 6d 64 31 72 6f 6d 00 00  >...X.&..md1rom..<
+000010 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  >................<
+```
+
+- Magic: `0x58881688` (standard MediaTek `MTK_IMG_HDR`, little-endian)
+- First section name: `md1rom`
+- First section size: `0x018b2610` (`25,896,464` bytes, ~`24.7 MiB`)
+
+## 5. Active Modem-Related Regulators
+
+| Regulator | State | Voltage |
+| --- | --- | --- |
+| `vmodem` | `enabled` | `0.875 V` |
+| `vsram_md` | `enabled` | `0.994 V` |
+| `vrf18` | `enabled` | `1.800 V` |
+| `vaud18` | `enabled` | `1.800 V` |
+| `vbif28` | `enabled` | `2.800 V` |
+| `vapu` | `enabled` | `0.825 V` |
+| `vrf12` | `disabled` | `1.200 V` |
+| `vrfck` | `disabled` | `1.600 V` |
+
+## 6. Porting Reference & Future Plan
+
+1. **Back up first (off-device):** `boot`, `md1img`, `nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2`.
+2. **Kernel (`4.14` → `7.4`):** port `drivers/misc/mediatek/eccci/` (`md1img` loader into `mblock-19-md_mem_usage`, reset/RF regulator sequencing, shared-memory ring buffers on `mblock-20`/`mblock-21`, `/dev/ttyC*` AT ports, `ccmni` netdev).
+3. **Userspace (Rust):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.
