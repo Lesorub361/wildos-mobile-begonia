@@ -43,13 +43,13 @@ jobs:
         run: |
           KDIR="$RUNNER_TEMP/ksrc"
           cp drivers/mtk-eccci/config-begonia-7.4.aarch64 "$KDIR/.config"
-          # Disable Rust/sig/CFI mismatch only for module build-tree prep so we don't need rustc 1.100
+          # Disable Rust/sig only for module prep; KEEP CONFIG_CFI enabled to match phone kernel!
           "$KDIR/scripts/config" --file "$KDIR/.config" \
             --disable RUST \
             --disable MODULE_SIG \
             --disable MODULE_SIG_ALL \
-            --disable CFI \
-            --disable CFI_CLANG \
+            --enable CFI \
+            --enable CFI_ICALL_NORMALIZE_INTEGERS \
             --set-str LOCALVERSION ""
           make -C "$KDIR" ARCH=arm64 LLVM=1 olddefconfig
           make -C "$KDIR" ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
