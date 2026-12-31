@@ -120,6 +120,7 @@ RU_MAP = {
     "Alarm": "Будильник",
     "Nothing playing": "Ничего не играет",
     "Tap to open Music": "Нажмите для музыки",
+    "Drag to move · drag to the edge for a new page": "Тяните для переноса",
     "Favourites": "Избранное",
     "Add from Contacts": "Добавить из контактов",
     "Weather": "Погода",
@@ -144,7 +145,7 @@ RU_MAP = {
     "Recent apps": "Недавние",
     "No open apps": "Нет открытых приложений",
     "Close all": "Закрыть все",
-    "Add widget": "Добавить виджет",
+    "Add widget": "Виджет",
     "Remove widget": "Убрать виджет",
     "Widgets": "Виджеты",
 
@@ -167,7 +168,7 @@ RU_MAP = {
     "Text size": "Размер шрифта",
     "Font size": "Размер шрифта",
     "Theme": "Тема",
-    "Appearance": "Оформление",
+    "Appearance": "Стиль",
     "Battery": "Батарея",
     "Charging": "Зарядка",
     "Storage": "Хранилище",
@@ -337,7 +338,7 @@ RU_MAP = {
     "Colours": "Цвета",
     "Connected display": "Подключённый экран",
     "Conversations": "Переписки",
-    "Customise": "Оформление",
+    "Customise": "Стиль",
     "Dark theme": "Тёмная тема",
     "Data warning": "Предупреждение о трафике",
     "Data warning and limit": "Лимит трафика",
@@ -656,6 +657,15 @@ def translate_dir(path):
 
         updated = PROP_RE.sub(count_replace, orig)
         updated = QSTR_RE.sub(count_replace, updated)
+        # Catch ternary UI literals missed by PROP_RE (e.g. Home.qml media widget)
+        for en_lit, ru_lit in (
+            ('"Nothing playing"', '"Ничего не играет"'),
+            ('"Tap to open Music"', '"Нажмите для музыки"'),
+            ('"Drag to move · drag to the edge for a new page"', '"Тяните для переноса"'),
+        ):
+            if en_lit in updated:
+                repls += updated.count(en_lit)
+                updated = updated.replace(en_lit, ru_lit)
         if updated != orig:
             with open(qml, "w", encoding="utf-8") as f:
                 f.write(updated)
