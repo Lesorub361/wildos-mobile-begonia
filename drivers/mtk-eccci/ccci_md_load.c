@@ -290,6 +290,16 @@ struct ccci_rt_share_memory {
 	uint32_t size;
 } __attribute__((packed));
 
+/* Exact MT6785 (begonia) mblock-20 non-cacheable layout from 4.14 ccci_modem.c */
+#define SMEM_OFF_EX_DBG		0x00000U	/* 64 KiB: MDCCCI_DBG/MDSS/RESERVED */
+#define SMEM_SIZE_EX_DBG	0x10000U
+#define SMEM_OFF_RUNTIME_DATA	0x0e800U	/* 58 KiB: 4 KiB runtime data (AP 2K + MD 2K) */
+#define SMEM_OFF_CCISM_SCP	0x10000U	/* 64 KiB: 32 KiB */
+#define SMEM_SIZE_CCISM_SCP	0x08000U
+#define SMEM_OFF_CCISM_MCU	0x29000U	/* 164 KiB: 721 KiB */
+#define SMEM_SIZE_CCISM_MCU	0xb4400U
+#define SMEM_INIT_CLEAR_SIZE	0x100000U	/* 1 MiB */
+
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 {
 	const struct eccci_mem_region *nc_smem = &priv->mem[2]; /* mblock-20 */
@@ -313,13 +323,13 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	c_size  = c_smem->found_in_dt  ? c_smem->actual_size  : c_smem->expected_size;
 	md_nc_base = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
 
-	/* 1. Prepare runtime_feature[39] table in mblock-20 (AP view) */
-	rt_virt = memremap(nc_base, 0x30000, MEMREMAP_WB);
+	/* 1. Prepare runtime_feature[39] table at exact 58 KiB offset in mblock-20 */
+	rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
 	if (!rt_virt)
 		return -ENOMEM;
 
-	memset(rt_virt, 0, 0x21000);
-	p = (uint8_t *)rt_virt;
+	memset(rt_virt, 0, SMEM_INIT_CLEAR_SIZE);
+	p = (uint8_t *)rt_virt + SMEM_OFF_RUNTIME_DATA;
 
 	for (i = 0; i < CCCI_RT_FEATURE_COUNT; i++) {
 		struct ccci_rt_feature_hdr rh;
@@ -341,12 +351,20 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2) {
-			/* 1=EXCEPTION_SHARE_MEMORY, 2=CCIF_SHARE_MEMORY */
+		} else if (i == 1 || i == 2 || i == 3) {
+			/* 1=EXCEPTION, 2=CCIF_SHARE_MEMORY (721K), 3=CCISM_SCP (32K) */
 			struct ccci_rt_share_memory sm;
 
-			sm.addr = md_nc_base + ((i == 1) ? 0x1000U : 0x11000U);
-			sm.size = 0x10000U;
+			if (i == 1) {
+				sm.addr = md_nc_base + SMEM_OFF_EX_DBG;
+				sm.size = SMEM_SIZE_EX_DBG;
+			} else if (i == 2) {
+				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU;
+				sm.size = SMEM_SIZE_CCISM_MCU;
+			} else {
+				sm.addr = md_nc_base + SMEM_OFF_CCISM_SCP;
+				sm.size = SMEM_SIZE_CCISM_SCP;
+			}
 			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
 			rh.data_len = sizeof(sm);
 			memcpy(p, &rh, sizeof(rh));
@@ -364,7 +382,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
-	eccci_flush_dcache_range(rt_virt, 0x21000);
+	eccci_flush_dcache_range(rt_virt, SMEM_INIT_CLEAR_SIZE);
 	wmb();
 	memunmap(rt_virt);
 
@@ -373,7 +391,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	q.head_pattern = AP_FEATURE_QUERY_PATTERN;
 	q.feature_set[1] = (uint8_t)(1U << 4); /* support_mask=0, version=1 */
 	q.share_memory_support = MULTI_MD_MPU_SUPPORT;
-	q.ap_runtime_data_addr = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
+	q.ap_runtime_data_addr = md_nc_base + SMEM_OFF_RUNTIME_DATA;
 	q.ap_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_AP;
 	q.md_runtime_data_addr = q.ap_runtime_data_addr + CCCI_SMEM_SIZE_RUNTIME_AP;
 	q.md_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_MD;

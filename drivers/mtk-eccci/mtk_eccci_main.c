@@ -427,10 +427,20 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 	if (!priv->ap_ccif_base)
 		return;
 
-	/* Poll post-HS1 response since level IRQ may not re-assert on latched bits */
+	/* Poll post-HS1 response at +50ms / +250ms / +500ms */
 	msleep(50);
 	rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
 	dev_info(priv->dev, "post-HS1 +50ms APCCIF_RCHNUM=0x%08x\n", rch);
+	if (!rch) {
+		msleep(200);
+		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+		dev_info(priv->dev, "post-HS1 +250ms APCCIF_RCHNUM=0x%08x\n", rch);
+	}
+	if (!rch) {
+		msleep(250);
+		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+		dev_info(priv->dev, "post-HS1 +500ms APCCIF_RCHNUM=0x%08x\n", rch);
+	}
 
 	if (md_ex_ack && (rch & (1U << MT6785_D2H_EXCEPTION_INIT))) {
 		uint32_t busy;
