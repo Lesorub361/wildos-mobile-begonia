@@ -298,6 +298,8 @@ struct ccci_rt_share_memory {
 #define SMEM_SIZE_CCISM_SCP	0x08000U
 #define SMEM_OFF_CCISM_MCU	0x29000U	/* 164 KiB: 721 KiB */
 #define SMEM_SIZE_CCISM_MCU	0xb4400U
+#define SMEM_OFF_CCISM_MCU_EXP	0xdd400U	/* 885 KiB: 121 KiB */
+#define SMEM_SIZE_CCISM_MCU_EXP	0x1e400U
 #define SMEM_INIT_CLEAR_SIZE	0x100000U	/* 1 MiB */
 
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
@@ -351,8 +353,8 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2 || i == 3) {
-			/* 1=EXCEPTION, 2=CCIF_SHARE_MEMORY (721K), 3=CCISM_SCP (32K) */
+		} else if (i >= 1 && i <= 4) {
+			/* 1=EX, 2=CCISM_MCU (721K), 3=CCISM_SCP (32K), 4=CCISM_MCU_EXP (121K) */
 			struct ccci_rt_share_memory sm;
 
 			if (i == 1) {
@@ -361,9 +363,12 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			} else if (i == 2) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU;
 				sm.size = SMEM_SIZE_CCISM_MCU;
-			} else {
+			} else if (i == 3) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_SCP;
 				sm.size = SMEM_SIZE_CCISM_SCP;
+			} else {
+				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU_EXP;
+				sm.size = SMEM_SIZE_CCISM_MCU_EXP;
 			}
 			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
 			rh.data_len = sizeof(sm);

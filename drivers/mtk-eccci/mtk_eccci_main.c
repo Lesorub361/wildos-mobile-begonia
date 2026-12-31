@@ -427,19 +427,21 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 	if (!priv->ap_ccif_base)
 		return;
 
-	/* Poll post-HS1 response at +50ms / +250ms / +500ms */
-	msleep(50);
-	rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-	dev_info(priv->dev, "post-HS1 +50ms APCCIF_RCHNUM=0x%08x\n", rch);
-	if (!rch) {
-		msleep(200);
-		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-		dev_info(priv->dev, "post-HS1 +250ms APCCIF_RCHNUM=0x%08x\n", rch);
-	}
-	if (!rch) {
-		msleep(250);
-		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-		dev_info(priv->dev, "post-HS1 +500ms APCCIF_RCHNUM=0x%08x\n", rch);
+	/* Poll post-HS1 response every 250ms up to 10s */
+	{
+		uint32_t step;
+
+		for (step = 1; step <= 40; step++) {
+			msleep(250);
+			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+			if (rch) {
+				dev_info(priv->dev, "post-HS1 +%ums APCCIF_RCHNUM=0x%08x\n",
+					 step * 250, rch);
+				break;
+			}
+		}
+		if (!rch)
+			dev_info(priv->dev, "post-HS1 +10000ms APCCIF_RCHNUM=0x00000000 (clean!)\n");
 	}
 
 	if (md_ex_ack && (rch & (1U << MT6785_D2H_EXCEPTION_INIT))) {
