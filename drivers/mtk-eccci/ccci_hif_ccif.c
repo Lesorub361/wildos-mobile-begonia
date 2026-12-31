@@ -105,11 +105,11 @@ int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
 
 	infra_ao = ioremap(MT6785_INFRA_AO_BASE + MT6785_INFRA_AO_MD_SRCCLKENA, 4);
 	if (infra_ao) {
-		seq_printf(m, "INFRA_AO_MD_SRCCLKENA (0x10000f0c): 0x%08x\n",
+		seq_printf(m, "INFRA_AO_MD_SRCCLKENA (0x10001f0c): 0x%08x\n",
 			   readl(infra_ao));
 		iounmap(infra_ao);
 	} else {
-		seq_puts(m, "INFRA_AO_MD_SRCCLKENA (0x10000f0c): ioremap_failed\n");
+		seq_puts(m, "INFRA_AO_MD_SRCCLKENA (0x10001f0c): ioremap_failed\n");
 	}
 
 	md1_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
