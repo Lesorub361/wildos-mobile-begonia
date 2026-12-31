@@ -290,12 +290,24 @@ struct ccci_rt_share_memory {
 	uint32_t size;
 } __attribute__((packed));
 
+struct ccci_rt_misc_element {
+	uint32_t feature[4];
+} __attribute__((packed));
+
 /* Exact MT6785 (begonia) mblock-20 non-cacheable layout from 4.14 ccci_modem.c */
 #define SMEM_OFF_EX_DBG		0x00000U	/* 64 KiB: MDCCCI_DBG/MDSS/RESERVED */
 #define SMEM_SIZE_EX_DBG	0x10000U
 #define SMEM_OFF_RUNTIME_DATA	0x0e800U	/* 58 KiB: 4 KiB runtime data (AP 2K + MD 2K) */
 #define SMEM_OFF_CCISM_SCP	0x10000U	/* 64 KiB: 32 KiB */
 #define SMEM_SIZE_CCISM_SCP	0x08000U
+#define SMEM_OFF_CCB_CTRL	0x18000U	/* 96 KiB: 4 KiB */
+#define SMEM_SIZE_CCB_CTRL	0x01000U
+#define SMEM_OFF_NETD		0x19000U	/* 100 KiB: 8 KiB */
+#define SMEM_SIZE_NETD		0x02000U
+#define SMEM_OFF_USB		0x1b000U	/* 108 KiB: 4 KiB */
+#define SMEM_SIZE_USB		0x01000U
+#define SMEM_OFF_AUDIO		0x1c000U	/* 112 KiB: 52 KiB */
+#define SMEM_SIZE_AUDIO		0x0d000U
 #define SMEM_OFF_CCISM_MCU	0x29000U	/* 164 KiB: 721 KiB */
 #define SMEM_SIZE_CCISM_MCU	0xb4400U
 #define SMEM_OFF_CCISM_MCU_EXP	0xdd400U	/* 885 KiB: 121 KiB */
@@ -353,12 +365,16 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2 || i == 14 || i == 28) {
+		} else if (i == 1 || i == 2 || i == 14 || i == 17 || i == 18 ||
+			   i == 26 || i == 28) {
 			/*
 			 * Exact MD_RUNTIME_FEATURE_ID indices (ccci_modem.h):
 			 *   1  = EXCEPTION_SHARE_MEMORY (0x00000, 64K)
 			 *   2  = CCIF_SHARE_MEMORY      (0x29000, 721K)
 			 *   14 = CCISM_SHARE_MEMORY     (0x10000, 32K)
+			 *   17 = DT_NETD_SHARE_MEMORY   (0x19000, 8K)
+			 *   18 = DT_USB_SHARE_MEMORY    (0x1b000, 4K)
+			 *   26 = AUDIO_RAW_SHARE_MEMORY (0x1c000, 52K)
 			 *   28 = CCISM_SHARE_MEMORY_EXP (0xdd400, 121K)
 			 */
 			struct ccci_rt_share_memory sm;
@@ -372,6 +388,15 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			} else if (i == 14) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_SCP;
 				sm.size = SMEM_SIZE_CCISM_SCP;
+			} else if (i == 17) {
+				sm.addr = md_nc_base + SMEM_OFF_NETD;
+				sm.size = SMEM_SIZE_NETD;
+			} else if (i == 18) {
+				sm.addr = md_nc_base + SMEM_OFF_USB;
+				sm.size = SMEM_SIZE_USB;
+			} else if (i == 26) {
+				sm.addr = md_nc_base + SMEM_OFF_AUDIO;
+				sm.size = SMEM_SIZE_AUDIO;
 			} else {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU_EXP;
 				sm.size = SMEM_SIZE_CCISM_MCU_EXP;
@@ -383,6 +408,27 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &sm, sizeof(sm));
 			p += sizeof(sm);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(sm));
+		} else if (i == 15) {
+			/* CCB_SHARE_MEMORY (ctrl @ 96K, 4K) */
+			struct ccci_rt_misc_element me;
+
+			memset(&me, 0, sizeof(me));
+			me.feature[0] = md_nc_base + SMEM_OFF_CCB_CTRL;
+			me.feature[1] = SMEM_SIZE_CCB_CTRL;
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = sizeof(me);
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			memcpy(p, &me, sizeof(me));
+			p += sizeof(me);
+			rt_len += (uint32_t)(sizeof(rh) + sizeof(me));
+		} else if (i == 27) {
+			/* MULTI_MD_MPU = MUST_SUPPORT (0-byte payload) */
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = 0;
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			rt_len += (uint32_t)sizeof(rh);
 		} else {
 			uint8_t rm = (md_mask == CCCI_FEATURE_NOT_EXIST) ?
 				     CCCI_FEATURE_NOT_EXIST : CCCI_FEATURE_NOT_SUPPORT;
