@@ -20,7 +20,7 @@ if [ -f "$FSTAB" ] && ! grep -q "/dev/binderfs" "$FSTAB"; then
 fi
 
 # 2. Disable unused XDG autostart bloat (saves ~100-490 MB RAM in background)
-for f in org.gnome.Evolution-alarm-notify.desktop org.gnome.SettingsDaemon.PrintNotifications.desktop; do
+for f in org.gnome.Evolution-alarm-notify.desktop org.gnome.SettingsDaemon.PrintNotifications.desktop org.gnome.Software.desktop; do
   TARGET="${ROOT}/etc/xdg/autostart/${f}"
   if [ -f "$TARGET" ]; then
     cp -n "$TARGET" "${TARGET}.begonia_bak" || true
@@ -30,6 +30,11 @@ for f in org.gnome.Evolution-alarm-notify.desktop org.gnome.SettingsDaemon.Print
     fi
   fi
 done
+
+# 2b. Silence AT-SPI bus errors on GTK daemons
+mkdir -p "${ROOT}/home/wild/.config/environment.d"
+echo "GTK_A11Y=none" > "${ROOT}/home/wild/.config/environment.d/60-begonia-clean.conf"
+chown wild:wild "${ROOT}/home/wild/.config/environment.d/60-begonia-clean.conf" 2>/dev/null || true
 
 # 3. Disable dead hardware polling services (no mainline modem; NFC -121 spam)
 for svc in neard.service ModemManager.service; do
