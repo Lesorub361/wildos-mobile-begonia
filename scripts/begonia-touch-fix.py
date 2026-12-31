@@ -26,21 +26,22 @@ import time
 X_MAX = 1079
 Y_MAX = 2339
 X_SPLIT = 550
-BAND_LO = 525
-BAND_HI = 580
+BAND_LO = 490
+BAND_HI = 605
 
 SEAM_L_LO, SEAM_L_HI = 420, 525
 SEAM_R_LO, SEAM_R_HI = 555, 660
 SEAM_MAX_DY = 260
 
-HOLD_SEC = 0.075
+HOLD_SEC = 0.070
+HOLD_FRAME_SEC = 0.018
 HOLD_X_LO, HOLD_X_HI = 410, 680
 HOLD_MAX_DY = 220
 
 BOUNCE_X_LO, BOUNCE_X_HI = 420, 660
-BOUNCE_SEC = 0.25
-BOUNCE_DX = 180
-BOUNCE_DY = 220
+BOUNCE_SEC = 0.080
+BOUNCE_DX = 140
+BOUNCE_DY = 180
 
 EV_SYN = 0x00
 EV_KEY = 0x01
@@ -215,11 +216,11 @@ def main():
         if not active:
             if primary_tid is not None and primary_pos is not None:
                 px, py = primary_pos
-                if HOLD_X_LO <= px <= HOLD_X_HI:
-                    if hold_until is None:
-                        hold_until = now + HOLD_SEC
-                    if now < hold_until:
-                        return {0: (primary_tid, px, py)}
+                dur = HOLD_SEC if HOLD_X_LO <= px <= HOLD_X_HI else HOLD_FRAME_SEC
+                if hold_until is None:
+                    hold_until = now + dur
+                if now < hold_until:
+                    return {0: (primary_tid, px, py)}
                 if BOUNCE_X_LO <= px <= BOUNCE_X_HI:
                     last_seam_up = (now, px, py)
             hold_until = None
@@ -291,7 +292,7 @@ def main():
 
     try:
         while True:
-            timeout = 0.02 if hold_until is not None else 0.5
+            timeout = 0.005 if hold_until is not None else 0.5
             r, _, _ = select.select([fd], [], [], timeout)
             if not r:
                 if hold_until is not None and time.monotonic() >= hold_until:
