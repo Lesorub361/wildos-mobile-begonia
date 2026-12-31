@@ -417,11 +417,47 @@ ATTRIBUTE_GROUPS(eccci);
 static void mtk_eccci_hs1_work(struct work_struct *work)
 {
 	struct eccci_priv *priv = container_of(work, struct eccci_priv, hs1_work);
+	uint32_t rch, i;
 
 	if (priv->hs1_reply_sent)
 		return;
 	priv->hs1_reply_sent = true;
 	(void)eccci_send_hs1_runtime_data(priv);
+
+	if (!priv->ap_ccif_base)
+		return;
+
+	/* Poll post-HS1 response since level IRQ may not re-assert on latched bits */
+	msleep(50);
+	rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+	dev_info(priv->dev, "post-HS1 +50ms APCCIF_RCHNUM=0x%08x\n", rch);
+
+	if (md_ex_ack && (rch & (1U << MT6785_D2H_EXCEPTION_INIT))) {
+		uint32_t busy;
+
+		writel(rch, priv->ap_ccif_base + APCCIF_ACK);
+		busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+		if (!(busy & (1U << MT6785_H2D_EXCEPTION_ACK))) {
+			writel(1U << MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_BUSY);
+			writel(MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_TCHNUM);
+			dev_info(priv->dev, "post-HS1 sent H2D_EXCEPTION_ACK (ch=%u)\n",
+				 MT6785_H2D_EXCEPTION_ACK);
+		}
+		msleep(50);
+		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+		dev_info(priv->dev, "post-EX_ACK +50ms APCCIF_RCHNUM=0x%08x\n", rch);
+
+		for (i = 0; i < 64; i += 16) {
+			uint32_t w[4];
+
+			w[0] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 0);
+			w[1] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 4);
+			w[2] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 8);
+			w[3] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 12);
+			dev_info(priv->dev, "post-EX_ACK CHDATA+%02x: %08x %08x %08x %08x\n",
+				 i, w[0], w[1], w[2], w[3]);
+		}
+	}
 }
 
 static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
