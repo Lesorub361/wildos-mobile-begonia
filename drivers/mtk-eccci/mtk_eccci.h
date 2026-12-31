@@ -21,7 +21,7 @@
 #include <linux/types.h>
 #include <linux/mutex.h>
 #include <linux/device.h>
-#include <linux/dentry.h>
+#include <linux/dcache.h>
 #else
 #include <stdint.h>
 #include <stdbool.h>
