@@ -128,6 +128,7 @@ int eccci_parse_md1img_file(const char *path, struct eccci_md_image_info *info,
 struct seq_file;
 int eccci_hw_map_show(struct seq_file *m, void *v);
 int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap);
+int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap);
 
 #endif /* __KERNEL__ */
 

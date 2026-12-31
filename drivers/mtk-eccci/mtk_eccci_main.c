@@ -267,6 +267,12 @@ static int eccci_ccif0_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_ccif0_ro);
 
+static int eccci_md_stats_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_md_stats_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_md_stats_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -364,6 +370,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("load_plan", 0444, priv->dbg_dir, priv, &eccci_load_plan_fops);
 		debugfs_create_file("hw_map", 0444, priv->dbg_dir, priv, &eccci_hw_map_fops);
 		debugfs_create_file("ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_ccif0_ro_fops);
+		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 

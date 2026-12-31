@@ -62,3 +62,42 @@ int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap)
 	iounmap(ap_ccif);
 	return 0;
 }
+
+int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
+{
+	void __iomem *infra_ao;
+	void __iomem *md1_stats;
+
+	if (!allow_ioremap) {
+		seq_puts(m, "status: skipped (pass map_ccif_ro=1 to enable read-only ioremap)\n");
+		return 0;
+	}
+
+	seq_puts(m, "status: mapped_ro\n");
+
+	infra_ao = ioremap(MT6785_INFRA_AO_BASE + MT6785_INFRA_AO_MD_SRCCLKENA, 4);
+	if (infra_ao) {
+		seq_printf(m, "INFRA_AO_MD_SRCCLKENA (0x10000f0c): 0x%08x\n",
+			   readl(infra_ao));
+		iounmap(infra_ao);
+	} else {
+		seq_puts(m, "INFRA_AO_MD_SRCCLKENA (0x10000f0c): ioremap_failed\n");
+	}
+
+	md1_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
+	if (md1_stats) {
+		seq_printf(m, "MD1_CFG_BOOT_STATS    (0x1020e300): 0x%08x\n",
+			   readl(md1_stats + 0x00));
+		seq_printf(m, "MD1_BOOT_STATS_SELECT (0x1020e700): 0x%08x\n",
+			   readl(md1_stats + 0x400));
+		iounmap(md1_stats);
+	} else {
+		seq_puts(m, "MD1_CFG_BOOT_STATS    (0x1020e300): ioremap_failed\n");
+	}
+
+	seq_printf(m, "SMC_CCCI_GET_INFO: 0x%08lx\n", MTK_SIP_KERNEL_CCCI_GET_INFO);
+	seq_printf(m, "SMC_CCCI_CONTROL:  0x%08lx\n", MTK_SIP_CCCI_CONTROL);
+	seq_printf(m, "SMC_EMIMPU_READ:   0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_READ);
+	seq_printf(m, "SMC_EMIMPU_WRITE:  0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_WRITE);
+	return 0;
+}

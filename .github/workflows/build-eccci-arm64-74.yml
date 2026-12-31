@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'drivers/mtk-eccci/config-begonia-7.4.aarch64'
+      - 'drivers/mtk-eccci/**'
       - '.github/workflows/build-eccci-arm64-74.yml'
 
 permissions:
