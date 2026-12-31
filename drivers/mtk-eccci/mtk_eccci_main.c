@@ -478,43 +478,25 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 				writel(rch, priv->ap_ccif_base + APCCIF_ACK);
 		}
 
-		/* Scan mblock-20 EXCEPTION_SHARE_MEMORY (+0x1000..0x2000) for MD1 text */
+		/* Stage 23: dump hex + ASCII of EX_DBG (0x0000) and +0x1000 in mblock-20 */
 		{
 			const struct eccci_mem_region *nc = &priv->mem[2];
 			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base, 0x12000, MEMREMAP_WB);
+			void *v = memremap(base, 0x2000, MEMREMAP_WB);
 
 			if (v) {
-				uint8_t *b = (uint8_t *)v + 0x1000;
-				char line[65];
-				uint32_t off, k, found = 0;
+				uint8_t *b = (uint8_t *)v;
+				uint32_t off;
 
 #ifdef CONFIG_ARM64
-				for (off = 0; off < 0x10000; off += 64)
+				for (off = 0; off < 0x2000; off += 64)
 					asm volatile("dc civac, %0" :: "r"(b + off) : "memory");
 				asm volatile("dsb sy" ::: "memory");
 #endif
-				for (off = 0; off < 0x4000 && found < 6; off += 64) {
-					bool printable = false;
-
-					for (k = 0; k < 64; k++) {
-						uint8_t c = b[off + k];
-
-						if (c >= 0x20 && c <= 0x7e) {
-							line[k] = (char)c;
-							printable = true;
-						} else {
-							line[k] = '.';
-						}
-					}
-					line[64] = '\0';
-					if (printable && b[off] != 0) {
-						dev_info(priv->dev, "smem+%03x: %s\n", off, line);
-						found++;
-					}
-				}
-				if (!found)
-					dev_info(priv->dev, "smem+000..fff: no printable ASCII lines\n");
+				for (off = 0; off < 0x100; off += 16)
+					dev_info(priv->dev, "ex0+%03x: %*ph\n", off, 16, b + off);
+				for (off = 0x1000; off < 0x1100; off += 16)
+					dev_info(priv->dev, "ex1+%03x: %*ph\n", off - 0x1000, 16, b + off);
 				memunmap(v);
 			}
 		}
