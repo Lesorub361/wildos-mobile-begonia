@@ -353,8 +353,14 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i >= 1 && i <= 4) {
-			/* 1=EX, 2=CCISM_MCU (721K), 3=CCISM_SCP (32K), 4=CCISM_MCU_EXP (121K) */
+		} else if (i == 1 || i == 2 || i == 14 || i == 28) {
+			/*
+			 * Exact MD_RUNTIME_FEATURE_ID indices (ccci_modem.h):
+			 *   1  = EXCEPTION_SHARE_MEMORY (0x00000, 64K)
+			 *   2  = CCIF_SHARE_MEMORY      (0x29000, 721K)
+			 *   14 = CCISM_SHARE_MEMORY     (0x10000, 32K)
+			 *   28 = CCISM_SHARE_MEMORY_EXP (0xdd400, 121K)
+			 */
 			struct ccci_rt_share_memory sm;
 
 			if (i == 1) {
@@ -363,7 +369,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			} else if (i == 2) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU;
 				sm.size = SMEM_SIZE_CCISM_MCU;
-			} else if (i == 3) {
+			} else if (i == 14) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_SCP;
 				sm.size = SMEM_SIZE_CCISM_SCP;
 			} else {
