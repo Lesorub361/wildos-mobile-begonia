@@ -104,4 +104,19 @@
 /* MD1 HIF type bitmask from begonia 4.14 DT */
 #define MT6785_MDHIF_TYPE		6U	/* CCIF (bit1) | DPMAIF (bit2) */
 
+/* Verified mainline Linux 7.4 DT binding IDs (eyesblue/begonia-linux) */
+#define MT6785_MAINLINE_PD_MD		4U	/* syscon@10006000/power-controller */
+#define MT6785_CLK_INFRA_CCIF1_AP	36U
+#define MT6785_CLK_INFRA_CCIF1_MD	37U
+#define MT6785_CLK_INFRA_CCIF_AP	43U	/* clock-controller@10001000 */
+#define MT6785_CLK_INFRA_CCIF_MD	46U
+#define MT6785_CLK_INFRA_CCIF2_AP	91U
+#define MT6785_CLK_INFRA_CCIF2_MD	92U
+#define MT6785_CLK_INFRA_CCIF3_AP	93U
+#define MT6785_CLK_INFRA_CCIF3_MD	94U
+#define MT6785_CLK_INFRA_DPMAIF		101U
+#define MT6785_CLK_INFRA_CCIF4_AP	103U
+#define MT6785_CLK_INFRA_CCIF4_MD	104U
+#define MT6785_CLK_TOP_DPMAIF		108U	/* clock-controller@10000000 */
+
 #endif /* _MT6785_MODEM_HW_H */

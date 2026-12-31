@@ -98,4 +98,9 @@ Read-only inventory captured from the live Redmi Note 8 Pro (`wildos-begonia`, L
    - `ap_ccif0`: `0x10209000` (IRQ `GIC_SPI 174`), `md_ccif0`: `0x1020a000` (IRQ `GIC_SPI 175`), `MDWDT` (`GIC_SPI 77`), `DPMAIF` (`0x10014000`..`0x1022e000`, IRQ `GIC_SPI 199`).
    - `MD1_CFG_BOOT_STATS`: `0x1020e300`, `MD1_BOOT_STATS_SELECT`: `0x1020e700`, `MD_RGU_BASE`: `0x200f0100`, ATF SMC `MTK_SIP_KERNEL_CCCI_GET_INFO`.
    - Exposes read-only `hw_map` and gated `ccif0_ro` (`map_ccif_ro=1`) in debugfs.
-5. **Stage 4 (userspace):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.
+   - Verified mainline Linux `7.4` DT binding IDs (`eyesblue/begonia-linux`):
+     - `MT6785_POWER_DOMAIN_MD = 4` (`syscon@10006000/power-controller`, live `off-0`)
+     - `CLK_INFRA_CCIF_AP = 43`, `CLK_INFRA_CCIF_MD = 46`, `CLK_INFRA_DPMAIF = 101` (`clock-controller@10001000`), `CLK_TOP_DPMAIF = 108` (`clock-controller@10000000`)
+     - Live bootloader `/md_attr_node`: `md_drdi_rf_set_idx = 19 (0x13)`, `md_product_name_model_id = 0x0f0f0f0f`
+   - Verified live on `wildos-begonia` (`Linux 7.4.0`, `CONFIG_CFI=y`): `INSMOD_RC=0`, `reserved_mem_matched: 4/4`, `md1img_sections: 24`, `load_plan.fits_in_reserved_mem: true`, `ccif0_ro`/`md_ccif0_ro`/`md_stats_ro` mapped safely with zero SError/CFI faults.
+5. **Stage 4 (next):** bind `mtk_eccci` to `power-domains` (`md`) & `clocks` (`infra_ccif_ap`/`infra_ccif_md`/`infra_dpmaif`) via full DTS rebuild of `begonia-linux` `7.4`, request `GIC_SPI 174` IRQ, port `md1img` boot/reset (`md_sys1_platform.c`), `/dev/ttyC0` AT port (`AT+CPIN?` / SIM), and `ccmni` netdev.

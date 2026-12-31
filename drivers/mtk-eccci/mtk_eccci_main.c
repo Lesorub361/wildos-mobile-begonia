@@ -20,6 +20,8 @@
 #include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/clk.h>
+#include <linux/pm_runtime.h>
 #include <linux/resource.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
@@ -386,6 +388,16 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	eccci_discover_reserved_mem(priv);
 	eccci_discover_md_attr(priv);
 
+	if (priv->dt_matched) {
+		struct clk *clk_ap = devm_clk_get_optional(&pdev->dev, "infra-ccif-ap");
+		struct clk *clk_md = devm_clk_get_optional(&pdev->dev, "infra-ccif-md");
+		int irq_ap = platform_get_irq_byname_optional(pdev, "ap_ccif0");
+
+		if (!IS_ERR_OR_NULL(clk_ap) && !IS_ERR_OR_NULL(clk_md))
+			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", irq_ap);
+		pm_runtime_enable(&pdev->dev);
+	}
+
 	if (parse_on_probe)
 		(void)eccci_refresh_md1img(priv);
 
@@ -413,6 +425,8 @@ static void mtk_eccci_remove(struct platform_device *pdev)
 {
 	struct eccci_priv *priv = platform_get_drvdata(pdev);
 
+	if (priv && priv->dt_matched)
+		pm_runtime_disable(&pdev->dev);
 	if (priv && !IS_ERR_OR_NULL(priv->dbg_dir))
 		debugfs_remove_recursive(priv->dbg_dir);
 }

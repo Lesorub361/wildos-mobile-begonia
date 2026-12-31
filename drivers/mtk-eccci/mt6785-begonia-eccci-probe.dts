@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Optional Device Tree overlay stub for MediaTek MT6785 (begonia)
- * CCCI Stage-1 safe read-only probe.
+ * Device Tree overlay for MediaTek MT6785 (begonia) CCCI on mainline Linux 7.4.
+ *
+ * Uses verified mainline 7.4 IDs from eyesblue/begonia-linux:
+ *   - MT6785_POWER_DOMAIN_MD = 4
+ *   - CLK_INFRA_CCIF_AP      = 43
+ *   - CLK_INFRA_CCIF_MD      = 46
+ *   - CLK_INFRA_DPMAIF       = 101
  *
  * Intentionally does NOT modify any regulator node (vmodem, vsram_md,
  * vaud18, vrf18, vbif28, vapu MUST remain always-on per NS-01).
@@ -16,9 +21,15 @@
 	fragment@0 {
 		target-path = "/";
 		__overlay__ {
-			mtk_eccci_probe: mtk-eccci {
+			mtk_eccci_probe: mtk-eccci@10209000 {
 				compatible = "mediatek,mt6785-ccci",
 					     "xiaomi,begonia-eccci-probe";
+				reg = <0x0 0x10209000 0x0 0x1000>,
+				      <0x0 0x1020a000 0x0 0x1000>;
+				reg-names = "ap_ccif0", "md_ccif0";
+				interrupts = <0 174 8>, <0 175 8>, <0 77 2>;
+				interrupt-names = "ap_ccif0", "md_ccif0", "mdwdt";
+				/* Bind power-domains/clocks when integrated into full DTS */
 				status = "okay";
 			};
 		};
