@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Optional Device Tree overlay stub for MediaTek MT6785 (begonia)
+ * CCCI Stage-1 safe read-only probe.
+ *
+ * Intentionally does NOT modify any regulator node (vmodem, vsram_md,
+ * vaud18, vrf18, vbif28, vapu MUST remain always-on per NS-01).
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "xiaomi,begonia", "mediatek,mt6785";
+
+	fragment@0 {
+		target-path = "/";
+		__overlay__ {
+			mtk_eccci_probe: mtk-eccci {
+				compatible = "mediatek,mt6785-ccci",
+					     "xiaomi,begonia-eccci-probe";
+				status = "okay";
+			};
+		};
+	};
+};

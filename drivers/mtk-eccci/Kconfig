@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config MTK_ECCCI_PROBE
+	tristate "MediaTek MT6785 (begonia) CCCI Stage-1 safe read-only probe"
+	depends on OF || COMPILE_TEST
+	help
+	  Stage-1 safe, read-only discovery driver for the MediaTek MT6785
+	  cellular modem (MD1) on Xiaomi Redmi Note 8 Pro (begonia).
+
+	  Inspects /reserved-memory/mblock-{18..21}* nodes and optionally
+	  parses MTK_IMG_HDR sections from md1img strictly read-only.
+	  Never touches nvram/nvdata/nvcfg/protect1/protect2 or toggles
+	  modem regulators (vmodem, vsram_md, vaud18, vrf18, vbif28, vapu).

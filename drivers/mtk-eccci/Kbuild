@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-2.0-only
+obj-$(CONFIG_MTK_ECCCI_PROBE) += mtk_eccci.o
+mtk_eccci-y := mtk_eccci_main.o md1img_parser.o

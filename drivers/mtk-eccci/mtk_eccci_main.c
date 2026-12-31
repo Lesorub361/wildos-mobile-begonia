@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * MediaTek MT6785 (begonia) Mainline CCCI Stage-1 Safe Probe Driver
+ *
+ * This driver performs ONLY read-only discovery:
+ *   1. Inspects /reserved-memory/mblock-{18..21}* from Device Tree.
+ *   2. Optionally parses MTK_IMG_HDR sections from md1img (O_RDONLY).
+ *   3. Exposes status, memory map, and section table via debugfs and sysfs.
+ *
+ * It intentionally does NOT:
+ *   - Write to md1img, nvram, nvdata, nvcfg, protect1, or protect2
+ *   - Map or write to modem RAM (mblock-18..21)
+ *   - Toggle or disable modem regulators (vmodem, vsram_md, etc.)
+ *   - Boot the MD1 coprocessor or register fake /dev/ttyC* nodes
+ */
+
+#include <linux/module.h>
+#include <linux/kernel.h>
+#include <linux/init.h>
+#include <linux/platform_device.h>
+#include <linux/of.h>
+#include <linux/of_address.h>
+#include <linux/resource.h>
+#include <linux/debugfs.h>
+#include <linux/seq_file.h>
+#include <linux/sysfs.h>
+#include <linux/slab.h>
+#include <linux/mutex.h>
+
+#include "mtk_eccci.h"
+
+static char *md1img_path = "/dev/sdc19";
+module_param(md1img_path, charp, 0444);
+MODULE_PARM_DESC(md1img_path, "Read-only path to md1img partition/file (default: /dev/sdc19)");
+
+static bool parse_on_probe;
+module_param(parse_on_probe, bool, 0444);
+MODULE_PARM_DESC(parse_on_probe, "Parse md1img read-only during probe (default: false)");
+
+static bool standalone_probe;
+module_param(standalone_probe, bool, 0444);
+MODULE_PARM_DESC(standalone_probe, "Register a standalone platform device when DT node is absent");
+
+static struct platform_device *eccci_standalone_pdev;
+
+static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
+	{
+		.dt_name       = "mblock-18-ccci_tag_mem",
+		.expected_base = 0x00bff60000ULL,
+		.expected_size = 0x00010000ULL,
+	},
+	{
+		.dt_name       = "mblock-19-md_mem_usage",
+		.expected_base = 0x00ac000000ULL,
+		.expected_size = 0x10000000ULL,
+	},
+	{
+		.dt_name       = "mblock-20-ap_md_nc_smem",
+		.expected_base = 0x008e000000ULL,
+		.expected_size = 0x01770000ULL,
+	},
+	{
+		.dt_name       = "mblock-21-ap_md_c_smem",
+		.expected_base = 0x008c000000ULL,
+		.expected_size = 0x00d80000ULL,
+	},
+};
+
+const char *eccci_state_name(enum eccci_md_state state)
+{
+	switch (state) {
+	case ECCCI_STATE_SAFE_PROBE:
+		return "safe-probe";
+	case ECCCI_STATE_PARSED:
+		return "md1img-parsed";
+	case ECCCI_STATE_NO_IMAGE:
+		return "no-image";
+	case ECCCI_STATE_ERROR:
+		return "error";
+	default:
+		return "unknown";
+	}
+}
+
+static void eccci_discover_reserved_mem(struct eccci_priv *priv)
+{
+	struct device_node *rmem_root;
+	int i;
+
+	memcpy(priv->mem, eccci_expected_mem, sizeof(priv->mem));
+
+	rmem_root = of_find_node_by_path("/reserved-memory");
+	if (!rmem_root) {
+		dev_info(priv->dev, "/reserved-memory node not present in DT\n");
+		return;
+	}
+
+	for (i = 0; i < ECCCI_NUM_MEM_REGIONS; i++) {
+		struct eccci_mem_region *r = &priv->mem[i];
+		struct device_node *np;
+		struct resource res;
+
+		np = of_get_child_by_name(rmem_root, r->dt_name);
+		if (!np)
+			continue;
+
+		if (of_address_to_resource(np, 0, &res) == 0) {
+			r->actual_base = (uint64_t)res.start;
+			r->actual_size = (uint64_t)resource_size(&res);
+			r->found_in_dt = true;
+			r->matches_map = (r->actual_base == r->expected_base &&
+					  r->actual_size == r->expected_size);
+		}
+		of_node_put(np);
+	}
+
+	of_node_put(rmem_root);
+}
+
+static int eccci_refresh_md1img(struct eccci_priv *priv)
+{
+	int ret;
+
+	mutex_lock(&priv->lock);
+	ret = eccci_parse_md1img_file(priv->md1img_path, &priv->img, priv->dev);
+	priv->last_parse_err = ret;
+	if (ret == 0 && priv->img.num_sections > 0)
+		priv->md_state = ECCCI_STATE_PARSED;
+	else if (ret == -ENOENT || ret == -ENODEV)
+		priv->md_state = ECCCI_STATE_NO_IMAGE;
+	else if (ret < 0)
+		priv->md_state = ECCCI_STATE_ERROR;
+	else
+		priv->md_state = ECCCI_STATE_SAFE_PROBE;
+	mutex_unlock(&priv->lock);
+
+	return ret;
+}
+
+/* ---- debugfs ---- */
+
+static int eccci_status_show(struct seq_file *m, void *v)
+{
+	struct eccci_priv *priv = m->private;
+	int found = 0, matched = 0, i;
+
+	mutex_lock(&priv->lock);
+	for (i = 0; i < ECCCI_NUM_MEM_REGIONS; i++) {
+		if (priv->mem[i].found_in_dt)
+			found++;
+		if (priv->mem[i].matches_map)
+			matched++;
+	}
+	seq_printf(m, "driver: %s\n", MTK_ECCCI_DRV_NAME);
+	seq_printf(m, "stage: %s\n", MTK_ECCCI_STAGE);
+	seq_printf(m, "read_only: %s\n", priv->read_only ? "true" : "false");
+	seq_printf(m, "dt_matched: %s\n", priv->dt_matched ? "true" : "false");
+	seq_printf(m, "md_state: %s\n", eccci_state_name(priv->md_state));
+	seq_printf(m, "reserved_mem_found: %d/%d\n", found, ECCCI_NUM_MEM_REGIONS);
+	seq_printf(m, "reserved_mem_matched: %d/%d\n", matched, ECCCI_NUM_MEM_REGIONS);
+	seq_printf(m, "md1img_path: %s\n", priv->md1img_path ? priv->md1img_path : "(none)");
+	seq_printf(m, "md1img_sections: %u\n", priv->img.num_sections);
+	seq_printf(m, "md1img_truncated: %s\n", priv->img.truncated ? "true" : "false");
+	seq_printf(m, "last_parse_err: %d\n", priv->last_parse_err);
+	mutex_unlock(&priv->lock);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_status);
+
+static int eccci_reserved_mem_show(struct seq_file *m, void *v)
+{
+	struct eccci_priv *priv = m->private;
+	int i;
+
+	seq_puts(m, "name\texpected_base\texpected_size\tdt_base\tdt_size\tstatus\n");
+	mutex_lock(&priv->lock);
+	for (i = 0; i < ECCCI_NUM_MEM_REGIONS; i++) {
+		const struct eccci_mem_region *r = &priv->mem[i];
+
+		seq_printf(m, "%s\t0x%010llx\t0x%08llx\t0x%010llx\t0x%08llx\t%s\n",
+			   r->dt_name,
+			   (unsigned long long)r->expected_base,
+			   (unsigned long long)r->expected_size,
+			   (unsigned long long)r->actual_base,
+			   (unsigned long long)r->actual_size,
+			   !r->found_in_dt ? "missing" :
+			   (r->matches_map ? "ok" : "mismatch"));
+	}
+	mutex_unlock(&priv->lock);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_reserved_mem);
+
+static int eccci_sections_show(struct seq_file *m, void *v)
+{
+	struct eccci_priv *priv = m->private;
+	uint32_t i;
+
+	seq_puts(m, "idx\toffset\tdata_offset\tsize\timg_type\tcert\tname\n");
+	mutex_lock(&priv->lock);
+	for (i = 0; i < priv->img.num_sections; i++) {
+		const struct eccci_md_section *s = &priv->img.sections[i];
+
+		seq_printf(m, "%u\t0x%08llx\t0x%08llx\t0x%08llx\t0x%08x\t%s\t%s\n",
+			   i,
+			   (unsigned long long)s->offset,
+			   (unsigned long long)s->data_offset,
+			   (unsigned long long)s->size,
+			   s->img_type,
+			   s->is_cert ? "yes" : "no",
+			   s->name);
+	}
+	mutex_unlock(&priv->lock);
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_sections);
+
+static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
+				  size_t count, loff_t *ppos)
+{
+	struct eccci_priv *priv = file_inode(file)->i_private;
+
+	(void)eccci_refresh_md1img(priv);
+	return count;
+}
+
+static const struct file_operations eccci_rescan_fops = {
+	.owner = THIS_MODULE,
+	.open  = simple_open,
+	.write = eccci_rescan_write,
+};
+
+/* ---- sysfs (read-only) ---- */
+
+static ssize_t stage_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%s\n", MTK_ECCCI_STAGE);
+}
+static DEVICE_ATTR_RO(stage);
+
+static ssize_t read_only_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct eccci_priv *priv = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", priv->read_only ? 1 : 0);
+}
+static DEVICE_ATTR_RO(read_only);
+
+static ssize_t md_state_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct eccci_priv *priv = dev_get_drvdata(dev);
+	const char *name;
+
+	mutex_lock(&priv->lock);
+	name = eccci_state_name(priv->md_state);
+	mutex_unlock(&priv->lock);
+
+	return sysfs_emit(buf, "%s\n", name);
+}
+static DEVICE_ATTR_RO(md_state);
+
+static ssize_t section_count_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct eccci_priv *priv = dev_get_drvdata(dev);
+	uint32_t cnt;
+
+	mutex_lock(&priv->lock);
+	cnt = priv->img.num_sections;
+	mutex_unlock(&priv->lock);
+
+	return sysfs_emit(buf, "%u\n", cnt);
+}
+static DEVICE_ATTR_RO(section_count);
+
+static struct attribute *eccci_attrs[] = {
+	&dev_attr_stage.attr,
+	&dev_attr_read_only.attr,
+	&dev_attr_md_state.attr,
+	&dev_attr_section_count.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(eccci);
+
+/* ---- platform driver ---- */
+
+static int mtk_eccci_probe(struct platform_device *pdev)
+{
+	struct eccci_priv *priv;
+
+	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	priv->dev = &pdev->dev;
+	priv->read_only = true;
+	priv->dt_matched = (pdev->dev.of_node != NULL);
+	priv->md_state = ECCCI_STATE_SAFE_PROBE;
+	priv->md1img_path = md1img_path;
+	mutex_init(&priv->lock);
+	platform_set_drvdata(pdev, priv);
+
+	eccci_discover_reserved_mem(priv);
+
+	if (parse_on_probe)
+		(void)eccci_refresh_md1img(priv);
+
+	priv->dbg_dir = debugfs_create_dir(MTK_ECCCI_DRV_NAME, NULL);
+	if (!IS_ERR_OR_NULL(priv->dbg_dir)) {
+		debugfs_create_file("status", 0444, priv->dbg_dir, priv, &eccci_status_fops);
+		debugfs_create_file("reserved_mem", 0444, priv->dbg_dir, priv, &eccci_reserved_mem_fops);
+		debugfs_create_file("md1img_sections", 0444, priv->dbg_dir, priv, &eccci_sections_fops);
+		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
+	}
+
+	dev_info(&pdev->dev,
+		 "%s (%s) ready: read-only probe, dt_matched=%d, md1img_path=%s\n",
+		 MTK_ECCCI_DRV_NAME, MTK_ECCCI_STAGE, priv->dt_matched, priv->md1img_path);
+
+	return 0;
+}
+
+static void mtk_eccci_remove(struct platform_device *pdev)
+{
+	struct eccci_priv *priv = platform_get_drvdata(pdev);
+
+	if (priv && !IS_ERR_OR_NULL(priv->dbg_dir))
+		debugfs_remove_recursive(priv->dbg_dir);
+}
+
+static const struct of_device_id mtk_eccci_of_match[] = {
+	{ .compatible = "mediatek,mt6785-ccci" },
+	{ .compatible = "xiaomi,begonia-eccci-probe" },
+	{ }
+};
+MODULE_DEVICE_TABLE(of, mtk_eccci_of_match);
+
+static struct platform_driver mtk_eccci_driver = {
+	.probe  = mtk_eccci_probe,
+	.remove = mtk_eccci_remove,
+	.driver = {
+		.name           = MTK_ECCCI_DRV_NAME,
+		.of_match_table = mtk_eccci_of_match,
+		.dev_groups     = eccci_groups,
+	},
+};
+
+static int __init mtk_eccci_init(void)
+{
+	int ret;
+
+	ret = platform_driver_register(&mtk_eccci_driver);
+	if (ret)
+		return ret;
+
+	if (standalone_probe) {
+		eccci_standalone_pdev = platform_device_register_simple(
+			MTK_ECCCI_DRV_NAME, -1, NULL, 0);
+		if (IS_ERR(eccci_standalone_pdev)) {
+			ret = PTR_ERR(eccci_standalone_pdev);
+			eccci_standalone_pdev = NULL;
+			platform_driver_unregister(&mtk_eccci_driver);
+			return ret;
+		}
+	}
+
+	return 0;
+}
+
+static void __exit mtk_eccci_exit(void)
+{
+	if (eccci_standalone_pdev)
+		platform_device_unregister(eccci_standalone_pdev);
+	platform_driver_unregister(&mtk_eccci_driver);
+}
+
+module_init(mtk_eccci_init);
+module_exit(mtk_eccci_exit);
+
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Lesorub361 / wildos-mobile-begonia");
+MODULE_DESCRIPTION("MediaTek MT6785 (begonia) CCCI Stage-1 Safe Read-Only Probe Driver");

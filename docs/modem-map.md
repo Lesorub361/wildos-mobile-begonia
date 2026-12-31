@@ -82,5 +82,11 @@ Read-only inventory captured from the live Redmi Note 8 Pro (`wildos-begonia`, L
 ## 6. Porting Reference & Future Plan
 
 1. **Back up first (off-device):** `boot`, `md1img`, `nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2`.
-2. **Kernel (`4.14` → `7.4`):** port `drivers/misc/mediatek/eccci/` (`md1img` loader into `mblock-19-md_mem_usage`, reset/RF regulator sequencing, shared-memory ring buffers on `mblock-20`/`mblock-21`, `/dev/ttyC*` AT ports, `ccmni` netdev).
-3. **Userspace (Rust):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.
+2. **Stage 1 (implemented, read-only):** `drivers/mtk-eccci/` (`mtk_eccci.ko` safe probe):
+   - Discovers `/reserved-memory/mblock-{18..21}*` from Device Tree without mapping or writing modem RAM.
+   - Read-only, bounds-checked `MTK_IMG_HDR` parser (`md1img_parser.c`) shared with userspace test/dump tool `drivers/mtk-eccci/tools/md1img_dump`.
+   - Exposes `status`, `reserved_mem`, `md1img_sections`, and `rescan` under `/sys/kernel/debug/mtk_eccci/` and read-only sysfs attributes.
+   - Explicitly refuses to open `nvram`, `nvdata`, `nvcfg`, `protect1`, `protect2`, and never touches modem regulators (`vmodem`, `vsram_md`, etc.).
+   - CI workflow: `.github/workflows/build-eccci.yml` (runs parser self-tests, cross-compiles `md1img_dump-arm64`, validates `mt6785-begonia-eccci-probe.dtbo`, and compile-checks `mtk_eccci.ko`).
+3. **Stage 2 (next):** port `drivers/misc/mediatek/eccci/` (`md1img` loader into `mblock-19-md_mem_usage`, reset/RF regulator sequencing, shared-memory ring buffers on `mblock-20`/`mblock-21`, `/dev/ttyC*` AT ports, `ccmni` netdev).
+4. **Stage 3 (userspace):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.

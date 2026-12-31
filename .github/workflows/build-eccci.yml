@@ -1,0 +1,82 @@
+name: Build & test mtk-eccci Stage-1 driver
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_ref:
+        description: "Optional Linux kernel git tag/branch for ARM64 compile check (leave empty for runner headers)"
+        required: false
+        default: ""
+  push:
+    paths:
+      - 'drivers/mtk-eccci/**'
+      - '.github/workflows/build-eccci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test-parser-and-tool:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install host and ARM64 cross compilers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc gcc-aarch64-linux-gnu libc6-dev-arm64-cross device-tree-compiler
+
+      - name: Build & run userspace md1img parser self-tests (host)
+        working-directory: drivers/mtk-eccci
+        run: |
+          make test-userspace
+
+      - name: Cross-compile md1img_dump (arm64)
+        working-directory: drivers/mtk-eccci
+        run: |
+          aarch64-linux-gnu-gcc -O2 -Wall -Wextra -Werror -I. \
+            -o tools/md1img_dump-arm64 tools/md1img_dump.c md1img_parser.c
+          file tools/md1img_dump-arm64
+
+      - name: Validate Device Tree overlay syntax
+        working-directory: drivers/mtk-eccci
+        run: |
+          dtc -@ -I dts -O dtb -o mt6785-begonia-eccci-probe.dtbo mt6785-begonia-eccci-probe.dts
+          ls -lh mt6785-begonia-eccci-probe.dtbo
+
+      - name: Upload tools & DT overlay artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtk-eccci-stage1-tools-arm64
+          path: |
+            drivers/mtk-eccci/tools/md1img_dump-arm64
+            drivers/mtk-eccci/mt6785-begonia-eccci-probe.dtbo
+          retention-days: 14
+
+  build-kernel-module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install kernel headers
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "linux-headers-$(uname -r)" build-essential
+
+      - name: Compile-check mtk_eccci.ko against runner headers
+        working-directory: drivers/mtk-eccci
+        run: |
+          make KDIR="/lib/modules/$(uname -r)/build" modules
+          ls -lh mtk_eccci.ko
+          modinfo mtk_eccci.ko
+
+      - name: Upload compile-checked module metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtk-eccci-stage1-ko-x86_64-check
+          path: drivers/mtk-eccci/mtk_eccci.ko
+          retention-days: 7
