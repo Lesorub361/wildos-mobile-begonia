@@ -48,6 +48,32 @@ jobs:
           dtc -@ -I dts -O dtb -o mt6785-begonia-eccci-probe.dtbo mt6785-begonia-eccci-probe.dts
           ls -lh mt6785-begonia-eccci-probe.dtbo
 
+      - name: Self-test patch-begonia-dtb.py on synthetic DTS
+        working-directory: drivers/mtk-eccci
+        run: |
+          python3 -m py_compile tools/patch-begonia-dtb.py
+          cat > /tmp/test_in.dts <<'EOF'
+          /dts-v1/;
+          / {
+              soc {
+                  clock-controller@10001000 {
+                      phandle = <0x2e>;
+                  };
+                  syscon@10006000 {
+                      power-controller {
+                          phandle = <0x5f>;
+                      };
+                  };
+              };
+          };
+          EOF
+          python3 tools/patch-begonia-dtb.py --dry-run-dts /tmp/test_in.dts /tmp/test_out.dts
+          dtc -I dts -O dtb -o /tmp/test_out.dtb /tmp/test_out.dts
+          grep -q "mtk-eccci@10209000" /tmp/test_out.dts
+          grep -q "power-domains = <0x5f 0x04>;" /tmp/test_out.dts
+          grep -q "clocks = <0x2e 0x2b>, <0x2e 0x2e>, <0x2e 0x65>;" /tmp/test_out.dts
+          echo "PASS: patch-begonia-dtb.py verified"
+
       - name: Upload tools & DT overlay artifacts
         uses: actions/upload-artifact@v4
         with:
