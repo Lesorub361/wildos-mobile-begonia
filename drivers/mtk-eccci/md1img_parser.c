@@ -8,7 +8,11 @@
 
 #ifdef __KERNEL__
 #include <linux/kernel.h>
+#include <linux/limits.h>
 #include <linux/string.h>
+#ifndef UINT64_MAX
+#define UINT64_MAX U64_MAX
+#endif
 #include <linux/errno.h>
 #include <linux/fs.h>
 #include <linux/version.h>
