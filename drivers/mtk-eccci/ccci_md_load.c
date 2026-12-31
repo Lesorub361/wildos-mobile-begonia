@@ -159,6 +159,17 @@ int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 		return -EINVAL;
 	}
 
+	/* Clear stale CCIF0 SRAM and any latched RCHNUM before releasing MD1 */
+	if (priv->ap_ccif_base) {
+		uint32_t i, old_r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+
+		if (old_r)
+			writel(old_r, priv->ap_ccif_base + APCCIF_ACK);
+		for (i = 0; i < MT6785_CCIF_SRAM_SIZE; i += 4)
+			writel(0U, priv->ap_ccif_base + APCCIF_CHDATA + i);
+		wmb();
+	}
+
 	md1_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
 	if (md1_stats) {
 		stats_before = readl(md1_stats + 0x00);

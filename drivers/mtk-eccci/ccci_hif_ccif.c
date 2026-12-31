@@ -127,6 +127,19 @@ int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
 	seq_printf(m, "SMC_CCCI_CONTROL:  0x%08lx\n", MTK_SIP_CCCI_CONTROL);
 	seq_printf(m, "SMC_EMIMPU_READ:   0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_READ);
 	seq_printf(m, "SMC_EMIMPU_WRITE:  0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_WRITE);
+
+	{
+		void *tag = memremap(0x00bff60000ULL, 0x10000, MEMREMAP_WB);
+
+		if (tag) {
+			uint32_t i;
+
+			seq_puts(m, "mblock18_tag_mem:\n");
+			for (i = 0; i < 128; i += 16)
+				seq_printf(m, "  %03x: %*ph\n", i, 16, (uint8_t *)tag + i);
+			memunmap(tag);
+		}
+	}
 	return 0;
 }
 

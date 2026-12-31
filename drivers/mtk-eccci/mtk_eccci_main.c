@@ -72,6 +72,10 @@ static bool md_send_hs1;
 module_param(md_send_hs1, bool, 0444);
 MODULE_PARM_DESC(md_send_hs1, "Send minimal CCCI HS1 ACK doorbell on H2D_SRAM after HS1 IRQ (default: false)");
 
+static bool md_ex_ack;
+module_param(md_ex_ack, bool, 0444);
+MODULE_PARM_DESC(md_ex_ack, "Send H2D_EXCEPTION_ACK (ch 16) when D2H_EXCEPTION_INIT fires (default: false)");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -462,6 +466,18 @@ static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 
 	/* Deassert level-triggered IRQ 295 cleanly */
 	writel(rchnum, priv->ap_ccif_base + APCCIF_ACK);
+
+	/* Optionally send H2D_EXCEPTION_ACK (ch=16) if D2H_EXCEPTION_INIT fired */
+	if (md_ex_ack && (rchnum & (1U << MT6785_D2H_EXCEPTION_INIT))) {
+		uint32_t busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+
+		if (!(busy & (1U << MT6785_H2D_EXCEPTION_ACK))) {
+			writel(1U << MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_BUSY);
+			writel(MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_TCHNUM);
+			dev_info(priv->dev, "sent H2D_EXCEPTION_ACK (ch=%u)\n",
+				 MT6785_H2D_EXCEPTION_ACK);
+		}
+	}
 	return IRQ_HANDLED;
 }
 
