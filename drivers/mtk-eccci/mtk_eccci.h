@@ -23,6 +23,7 @@
 #include <linux/device.h>
 #include <linux/dcache.h>
 #include <linux/atomic.h>
+#include <linux/workqueue.h>
 #else
 #include <stdint.h>
 #include <stdbool.h>
@@ -141,6 +142,8 @@ struct eccci_priv {
 	void __iomem              *ap_ccif_base;
 	uint32_t                   last_rchnum;
 	uint32_t                   sram_rx_count;
+	bool                       hs1_reply_sent;
+	struct work_struct         hs1_work;
 	uint8_t                    sram_rx_buf[512];
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;

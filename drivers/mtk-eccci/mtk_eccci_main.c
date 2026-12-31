@@ -410,6 +410,16 @@ ATTRIBUTE_GROUPS(eccci);
 
 /* ---- platform driver ---- */
 
+static void mtk_eccci_hs1_work(struct work_struct *work)
+{
+	struct eccci_priv *priv = container_of(work, struct eccci_priv, hs1_work);
+
+	if (priv->hs1_reply_sent)
+		return;
+	priv->hs1_reply_sent = true;
+	(void)eccci_send_hs1_runtime_data(priv);
+}
+
 static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 {
 	struct eccci_priv *priv = data;
@@ -439,6 +449,15 @@ static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 			memcpy(&priv->sram_rx_buf[i], &w, 4);
 		}
 		priv->sram_rx_count++;
+
+		/* Instant HS1 reply via workqueue (< 1 ms) */
+		if (md_send_hs1 && !priv->hs1_reply_sent) {
+			uint32_t res_id;
+
+			memcpy(&res_id, &priv->sram_rx_buf[12], 4);
+			if (res_id == 0x5555ffffU)
+				schedule_work(&priv->hs1_work);
+		}
 	}
 
 	/* Deassert level-triggered IRQ 295 cleanly */
@@ -547,6 +566,7 @@ static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device
 		disable_irq(priv->irq_ap);
 		priv->irq_requested = false;
 	}
+	cancel_work_sync(&priv->hs1_work);
 	if (priv->ap_ccif_base) {
 		iounmap(priv->ap_ccif_base);
 		priv->ap_ccif_base = NULL;
@@ -586,6 +606,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	priv->md_state = ECCCI_STATE_SAFE_PROBE;
 	priv->md1img_path = md1img_path;
 	mutex_init(&priv->lock);
+	INIT_WORK(&priv->hs1_work, mtk_eccci_hs1_work);
 	atomic_set(&priv->ccif0_irq_count, 0);
 	platform_set_drvdata(pdev, priv);
 
@@ -619,14 +640,8 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 			if (!hw_ret && md_load_fw) {
 				int lret = eccci_load_md1_fw(priv, true);
 
-				if (!lret && md_let_go) {
+				if (!lret && md_let_go)
 					(void)eccci_md1_let_go(priv, true);
-					if (md_send_hs1 && priv->ap_ccif_base) {
-						/* Wait briefly for MD1 HS1 packet before replying */
-						msleep(200);
-						(void)eccci_send_hs1_runtime_data(priv);
-					}
-				}
 			}
 		}
 	}

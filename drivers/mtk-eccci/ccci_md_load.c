@@ -334,10 +334,10 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	q.tail_pattern = AP_FEATURE_QUERY_PATTERN;
 
 	pkt_len = (uint32_t)sizeof(pkt);
-	hdr[0] = 0xffffffffU;
+	hdr[0] = 0x00000000U; /* ccif_hif_fill_rt_header */
 	hdr[1] = pkt_len;
 	hdr[2] = 0x00000001U; /* CCCI_CONTROL_TX */
-	hdr[3] = 0x00000000U;
+	hdr[3] = 0x5555ffffU; /* MD_INIT_CHK_ID */
 	memcpy(pkt, hdr, sizeof(hdr));
 	memcpy(pkt + sizeof(hdr), &q, sizeof(q));
 
