@@ -22,6 +22,7 @@
 #include <linux/mutex.h>
 #include <linux/device.h>
 #include <linux/dcache.h>
+#include <linux/atomic.h>
 #else
 #include <stdint.h>
 #include <stdbool.h>
@@ -121,6 +122,14 @@ struct eccci_priv {
 	bool                       has_md_attr_node;
 	uint32_t                   md_drdi_rf_set_idx;
 	uint32_t                   md_product_model_id;
+	struct clk                *clk_ap;
+	struct clk                *clk_md;
+	struct clk                *clk_dpmaif;
+	int                        irq_ap;
+	bool                       pwr_enabled;
+	bool                       clks_enabled;
+	bool                       irq_requested;
+	atomic_t                   ccif0_irq_count;
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };

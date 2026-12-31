@@ -22,6 +22,7 @@
 #include <linux/of_address.h>
 #include <linux/clk.h>
 #include <linux/pm_runtime.h>
+#include <linux/interrupt.h>
 #include <linux/resource.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
@@ -47,6 +48,10 @@ MODULE_PARM_DESC(standalone_probe, "Register a standalone platform device when D
 static bool map_ccif_ro;
 module_param(map_ccif_ro, bool, 0444);
 MODULE_PARM_DESC(map_ccif_ro, "Allow read-only ioremap of AP_CCIF0 registers (default: false)");
+
+static bool md_pwr_enable;
+module_param(md_pwr_enable, bool, 0444);
+MODULE_PARM_DESC(md_pwr_enable, "Enable MD power domain, CCIF0 clocks, and ap_ccif0 IRQ (default: false)");
 
 static struct platform_device *eccci_standalone_pdev;
 
@@ -189,6 +194,11 @@ static int eccci_status_show(struct seq_file *m, void *v)
 	seq_printf(m, "md_drdi_rf_set_idx: %u (0x%x)\n",
 		   priv->md_drdi_rf_set_idx, priv->md_drdi_rf_set_idx);
 	seq_printf(m, "md_product_model_id: 0x%08x\n", priv->md_product_model_id);
+	seq_printf(m, "md_pwr_enabled: %s\n", priv->pwr_enabled ? "true" : "false");
+	seq_printf(m, "md_clks_enabled: %s\n", priv->clks_enabled ? "true" : "false");
+	seq_printf(m, "irq_ap: %d (requested=%s, count=%d)\n",
+		   priv->irq_ap, priv->irq_requested ? "true" : "false",
+		   atomic_read(&priv->ccif0_irq_count));
 	mutex_unlock(&priv->lock);
 
 	return 0;
@@ -369,6 +379,90 @@ ATTRIBUTE_GROUPS(eccci);
 
 /* ---- platform driver ---- */
 
+static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
+{
+	struct eccci_priv *priv = data;
+
+	atomic_inc(&priv->ccif0_irq_count);
+	return IRQ_HANDLED;
+}
+
+static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *pdev)
+{
+	int ret;
+
+	ret = pm_runtime_resume_and_get(&pdev->dev);
+	if (ret < 0) {
+		dev_err(&pdev->dev, "pm_runtime_resume_and_get(md) failed: %d\n", ret);
+		return ret;
+	}
+	priv->pwr_enabled = true;
+
+	if (!IS_ERR_OR_NULL(priv->clk_ap)) {
+		ret = clk_prepare_enable(priv->clk_ap);
+		if (ret) {
+			dev_err(&pdev->dev, "clk_prepare_enable(infra-ccif-ap) failed: %d\n", ret);
+			goto err_pwr;
+		}
+	}
+	if (!IS_ERR_OR_NULL(priv->clk_md)) {
+		ret = clk_prepare_enable(priv->clk_md);
+		if (ret) {
+			dev_err(&pdev->dev, "clk_prepare_enable(infra-ccif-md) failed: %d\n", ret);
+			goto err_clk_ap;
+		}
+	}
+	if (!IS_ERR_OR_NULL(priv->clk_dpmaif)) {
+		ret = clk_prepare_enable(priv->clk_dpmaif);
+		if (ret) {
+			dev_err(&pdev->dev, "clk_prepare_enable(infra-dpmaif) failed: %d\n", ret);
+			goto err_clk_md;
+		}
+	}
+	priv->clks_enabled = true;
+
+	if (priv->irq_ap > 0) {
+		ret = devm_request_irq(&pdev->dev, priv->irq_ap, mtk_eccci_ccif0_irq,
+				       IRQF_TRIGGER_LOW, "mtk-eccci-ccif0", priv);
+		if (ret)
+			dev_warn(&pdev->dev, "request_irq(%d) failed: %d\n", priv->irq_ap, ret);
+		else
+			priv->irq_requested = true;
+	}
+
+	dev_info(&pdev->dev, "MD power domain ON, CCIF0/DPMAIF clocks ON (irq_ap=%d req=%d)\n",
+		 priv->irq_ap, priv->irq_requested);
+	return 0;
+
+err_clk_md:
+	if (!IS_ERR_OR_NULL(priv->clk_md))
+		clk_disable_unprepare(priv->clk_md);
+err_clk_ap:
+	if (!IS_ERR_OR_NULL(priv->clk_ap))
+		clk_disable_unprepare(priv->clk_ap);
+err_pwr:
+	pm_runtime_put_sync(&pdev->dev);
+	priv->pwr_enabled = false;
+	return ret;
+}
+
+static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device *pdev)
+{
+	if (priv->clks_enabled) {
+		if (!IS_ERR_OR_NULL(priv->clk_dpmaif))
+			clk_disable_unprepare(priv->clk_dpmaif);
+		if (!IS_ERR_OR_NULL(priv->clk_md))
+			clk_disable_unprepare(priv->clk_md);
+		if (!IS_ERR_OR_NULL(priv->clk_ap))
+			clk_disable_unprepare(priv->clk_ap);
+		priv->clks_enabled = false;
+	}
+	if (priv->pwr_enabled) {
+		pm_runtime_put_sync(&pdev->dev);
+		priv->pwr_enabled = false;
+	}
+}
+
 static int mtk_eccci_probe(struct platform_device *pdev)
 {
 	struct eccci_priv *priv;
@@ -383,19 +477,28 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	priv->md_state = ECCCI_STATE_SAFE_PROBE;
 	priv->md1img_path = md1img_path;
 	mutex_init(&priv->lock);
+	atomic_set(&priv->ccif0_irq_count, 0);
 	platform_set_drvdata(pdev, priv);
 
 	eccci_discover_reserved_mem(priv);
 	eccci_discover_md_attr(priv);
 
 	if (priv->dt_matched) {
-		struct clk *clk_ap = devm_clk_get_optional(&pdev->dev, "infra-ccif-ap");
-		struct clk *clk_md = devm_clk_get_optional(&pdev->dev, "infra-ccif-md");
-		int irq_ap = platform_get_irq_byname_optional(pdev, "ap_ccif0");
+		priv->clk_ap = devm_clk_get_optional(&pdev->dev, "infra-ccif-ap");
+		priv->clk_md = devm_clk_get_optional(&pdev->dev, "infra-ccif-md");
+		priv->clk_dpmaif = devm_clk_get_optional(&pdev->dev, "infra-dpmaif");
+		priv->irq_ap = platform_get_irq_byname_optional(pdev, "ap_ccif0");
 
-		if (!IS_ERR_OR_NULL(clk_ap) && !IS_ERR_OR_NULL(clk_md))
-			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", irq_ap);
+		if (!IS_ERR_OR_NULL(priv->clk_ap) && !IS_ERR_OR_NULL(priv->clk_md))
+			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", priv->irq_ap);
 		pm_runtime_enable(&pdev->dev);
+
+		if (md_pwr_enable) {
+			int hw_ret = mtk_eccci_enable_hw(priv, pdev);
+
+			if (hw_ret)
+				dev_warn(&pdev->dev, "md_pwr_enable failed: %d\n", hw_ret);
+		}
 	}
 
 	if (parse_on_probe)
@@ -425,8 +528,10 @@ static void mtk_eccci_remove(struct platform_device *pdev)
 {
 	struct eccci_priv *priv = platform_get_drvdata(pdev);
 
-	if (priv && priv->dt_matched)
+	if (priv && priv->dt_matched) {
+		mtk_eccci_disable_hw(priv, pdev);
 		pm_runtime_disable(&pdev->dev);
+	}
 	if (priv && !IS_ERR_OR_NULL(priv->dbg_dir))
 		debugfs_remove_recursive(priv->dbg_dir);
 }
