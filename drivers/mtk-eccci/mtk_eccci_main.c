@@ -462,25 +462,27 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 			msleep(100);
 			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
 			dev_info(priv->dev, "post-CLEARQ_ACK +100ms APCCIF_RCHNUM=0x%08x\n", rch);
+			if (rch)
+				writel(rch, priv->ap_ccif_base + APCCIF_ACK);
 		}
 
-		/* Scan mblock-20 (0x8e000000, first 4 KiB) for MD1 exception text */
+		/* Scan mblock-20 EXCEPTION_SHARE_MEMORY (+0x1000..0x2000) for MD1 text */
 		{
 			const struct eccci_mem_region *nc = &priv->mem[2];
 			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base, 0x10000, MEMREMAP_WB);
+			void *v = memremap(base, 0x12000, MEMREMAP_WB);
 
 			if (v) {
-				uint8_t *b = (uint8_t *)v;
+				uint8_t *b = (uint8_t *)v + 0x1000;
 				char line[65];
 				uint32_t off, k, found = 0;
 
 #ifdef CONFIG_ARM64
-				for (off = 0; off < 0x1000; off += 64)
+				for (off = 0; off < 0x10000; off += 64)
 					asm volatile("dc civac, %0" :: "r"(b + off) : "memory");
 				asm volatile("dsb sy" ::: "memory");
 #endif
-				for (off = 0; off < 0x1000 && found < 6; off += 64) {
+				for (off = 0; off < 0x4000 && found < 6; off += 64) {
 					bool printable = false;
 
 					for (k = 0; k < 64; k++) {

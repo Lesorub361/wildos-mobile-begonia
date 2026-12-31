@@ -285,11 +285,17 @@ struct ccci_ap_query_md_v2_1 {
 	uint32_t tail_pattern;
 } __attribute__((packed));
 
+struct ccci_rt_share_memory {
+	uint32_t addr;
+	uint32_t size;
+} __attribute__((packed));
+
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 {
 	const struct eccci_mem_region *nc_smem = &priv->mem[2]; /* mblock-20 */
 	const struct eccci_mem_region *c_smem  = &priv->mem[3]; /* mblock-21 */
 	uint64_t nc_base, nc_size, c_base, c_size;
+	uint32_t md_nc_base;
 	void *rt_virt;
 	uint8_t *p;
 	uint32_t i, rt_len = 0, busy, pkt_len;
@@ -305,13 +311,14 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	nc_size = nc_smem->found_in_dt ? nc_smem->actual_size : nc_smem->expected_size;
 	c_base  = c_smem->found_in_dt  ? c_smem->actual_base  : c_smem->expected_base;
 	c_size  = c_smem->found_in_dt  ? c_smem->actual_size  : c_smem->expected_size;
+	md_nc_base = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
 
 	/* 1. Prepare runtime_feature[39] table in mblock-20 (AP view) */
-	rt_virt = memremap(nc_base, 0x10000, MEMREMAP_WB);
+	rt_virt = memremap(nc_base, 0x30000, MEMREMAP_WB);
 	if (!rt_virt)
 		return -ENOMEM;
 
-	memset(rt_virt, 0, 0x1000);
+	memset(rt_virt, 0, 0x21000);
 	p = (uint8_t *)rt_virt;
 
 	for (i = 0; i < CCCI_RT_FEATURE_COUNT; i++) {
@@ -334,6 +341,19 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
+		} else if (i == 1 || i == 2) {
+			/* 1=EXCEPTION_SHARE_MEMORY, 2=CCIF_SHARE_MEMORY */
+			struct ccci_rt_share_memory sm;
+
+			sm.addr = md_nc_base + ((i == 1) ? 0x1000U : 0x11000U);
+			sm.size = 0x10000U;
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = sizeof(sm);
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			memcpy(p, &sm, sizeof(sm));
+			p += sizeof(sm);
+			rt_len += (uint32_t)(sizeof(rh) + sizeof(sm));
 		} else {
 			uint8_t rm = (md_mask == CCCI_FEATURE_NOT_EXIST) ?
 				     CCCI_FEATURE_NOT_EXIST : CCCI_FEATURE_NOT_SUPPORT;
@@ -344,7 +364,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
-	eccci_flush_dcache_range(rt_virt, 0x1000);
+	eccci_flush_dcache_range(rt_virt, 0x21000);
 	wmb();
 	memunmap(rt_virt);
 
