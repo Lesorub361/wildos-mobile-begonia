@@ -425,6 +425,10 @@ static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 
 	priv->last_rchnum = rchnum;
 
+	if (atomic_read(&priv->ccif0_irq_count) <= 8)
+		dev_info(priv->dev, "CCIF0 IRQ #%d rchnum=0x%08x\n",
+			 atomic_read(&priv->ccif0_irq_count), rchnum);
+
 	/* Bit 15 = D2H_SRAM: capture 512-byte mailbox SRAM message from MD1 */
 	if (rchnum & (1U << MT6785_D2H_SRAM)) {
 		uint32_t i;
