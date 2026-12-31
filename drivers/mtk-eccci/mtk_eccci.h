@@ -125,6 +125,9 @@ struct eccci_priv {
 const char *eccci_state_name(enum eccci_md_state state);
 int eccci_parse_md1img_file(const char *path, struct eccci_md_image_info *info,
 			    struct device *dev);
+struct seq_file;
+int eccci_hw_map_show(struct seq_file *m, void *v);
+int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap);
 
 #endif /* __KERNEL__ */
 

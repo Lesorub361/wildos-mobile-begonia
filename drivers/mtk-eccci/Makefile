@@ -4,7 +4,7 @@ PWD  := $(shell pwd)
 
 # Default to building as an out-of-tree module when invoked directly.
 obj-m += mtk_eccci.o
-mtk_eccci-y := mtk_eccci_main.o md1img_parser.o ccci_shm.o
+mtk_eccci-y := mtk_eccci_main.o md1img_parser.o ccci_shm.o ccci_hif_ccif.o
 
 all: modules
 

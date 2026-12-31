@@ -93,4 +93,9 @@ Read-only inventory captured from the live Redmi Note 8 Pro (`wildos-begonia`, L
    - Standard 16-byte `struct ccci_header` + lock-free SPSC shared-memory ring buffer (`ccci_ring_*`) + MT6785 channel map including `CCCI_UART2_RX/TX` (AT/SIM) and `ccci_build_at_frame()`.
    - Read-only `eccci_build_load_plan()` exposed via `/sys/kernel/debug/mtk_eccci/load_plan` to verify `md1rom`/`md1drdi`/`md1dsp`/`cert*` fit in `mblock-19-md_mem_usage` before any hardware RAM mapping.
    - Next in Stage 2: MD1 boot/CLDMA/AP2MD mailbox bring-up from MediaTek `4.14` `eccci`, `/dev/ttyC*` AT port, and `ccmni` netdev.
-4. **Stage 3 (userspace):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.
+4. **Stage 3 (in progress, exact MT6785 register map):** `mt6785_modem_hw.h` + `ccci_hif_ccif.c`:
+   - Extracted from Xiaomi `begonia` 4.14 (`Saikrishna1504/kernel_xiaomi_mt6785`): `mediatek,mdhif_type = 6` (`CCIF0 | DPMAIF`, **not** legacy CLDMA).
+   - `ap_ccif0`: `0x10209000` (IRQ `GIC_SPI 174`), `md_ccif0`: `0x1020a000` (IRQ `GIC_SPI 175`), `MDWDT` (`GIC_SPI 77`), `DPMAIF` (`0x10014000`..`0x1022e000`, IRQ `GIC_SPI 199`).
+   - `MD1_CFG_BOOT_STATS`: `0x1020e300`, `MD1_BOOT_STATS_SELECT`: `0x1020e700`, `MD_RGU_BASE`: `0x200f0100`, ATF SMC `MTK_SIP_KERNEL_CCCI_GET_INFO`.
+   - Exposes read-only `hw_map` and gated `ccif0_ro` (`map_ccif_ro=1`) in debugfs.
+5. **Stage 4 (userspace):** replace `ccci_mdinit` / `mtk-ril` handshake, handle SIM PIN unlock (`AT+CPIN=...`), bridge to `ModemManager` or `oFono`.

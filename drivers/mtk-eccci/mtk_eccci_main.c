@@ -42,6 +42,10 @@ static bool standalone_probe;
 module_param(standalone_probe, bool, 0444);
 MODULE_PARM_DESC(standalone_probe, "Register a standalone platform device when DT node is absent");
 
+static bool map_ccif_ro;
+module_param(map_ccif_ro, bool, 0444);
+MODULE_PARM_DESC(map_ccif_ro, "Allow read-only ioremap of AP_CCIF0 registers (default: false)");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -244,6 +248,25 @@ static int eccci_load_plan_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_load_plan);
 
+static int eccci_hw_map_open(struct inode *inode, struct file *file)
+{
+	return single_open(file, eccci_hw_map_show, inode->i_private);
+}
+
+static const struct file_operations eccci_hw_map_fops = {
+	.owner   = THIS_MODULE,
+	.open    = eccci_hw_map_open,
+	.read    = seq_read,
+	.llseek  = seq_lseek,
+	.release = single_release,
+};
+
+static int eccci_ccif0_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_ccif0_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_ccif0_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -339,6 +362,8 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("reserved_mem", 0444, priv->dbg_dir, priv, &eccci_reserved_mem_fops);
 		debugfs_create_file("md1img_sections", 0444, priv->dbg_dir, priv, &eccci_sections_fops);
 		debugfs_create_file("load_plan", 0444, priv->dbg_dir, priv, &eccci_load_plan_fops);
+		debugfs_create_file("hw_map", 0444, priv->dbg_dir, priv, &eccci_hw_map_fops);
+		debugfs_create_file("ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_ccif0_ro_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 
