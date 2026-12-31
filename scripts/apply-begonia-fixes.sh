@@ -77,18 +77,26 @@ if [ -f "${ROOT}${UCM_SRC}" ]; then
 fi
 
 # 6. Install begonia-android.desktop (bypasses wild-shell's Waydroid.desktop filter in apps.cpp)
+#    Use theme icon name `Icon=waydroid` (NOT full path, which breaks image://appicon/...)
 if [ -d "${ROOT}/home/wild/.local/share/applications" ] || [ -z "$ROOT" ]; then
   mkdir -p "${ROOT}/home/wild/.local/share/applications"
+  mkdir -p "${ROOT}/home/wild/.local/share/icons/hicolor/512x512/apps"
+  if [ -f "${ROOT}/usr/share/icons/hicolor/512x512/apps/waydroid.png" ]; then
+    cp -f "${ROOT}/usr/share/icons/hicolor/512x512/apps/waydroid.png" \
+      "${ROOT}/home/wild/.local/share/icons/hicolor/512x512/apps/waydroid.png"
+  fi
   cat > "${ROOT}/home/wild/.local/share/applications/begonia-android.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
 Name=Android (Waydroid)
 Comment=Run Android apps (LineageOS 20 VANILLA)
 Exec=waydroid show-full-ui
-Icon=/usr/share/icons/hicolor/512x512/apps/waydroid.png
+Icon=waydroid
 Terminal=false
 Categories=Utility;System;
+X-WildOS-App=true
 EOF
+  chown -R wild:wild "${ROOT}/home/wild/.local/share/icons" 2>/dev/null || true
   chown wild:wild "${ROOT}/home/wild/.local/share/applications/begonia-android.desktop" 2>/dev/null || true
-  echo "OK: installed begonia-android.desktop"
+  echo "OK: installed begonia-android.desktop + hicolor icon"
 fi
