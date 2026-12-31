@@ -345,18 +345,27 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	if (busy & (1U << MT6785_H2D_SRAM))
 		return -EBUSY;
 
+	/*
+	 * In struct ccif_sram_layout (MT6785, MD_GENERATION >= 6293):
+	 *   dl_header  : 0x000..0x00f (16 B)
+	 *   md_rt_data : 0x010..0x0ef (224 B = 4 + 64 + 4 + 152)
+	 *   up_header  : 0x0f0..0x0ff (16 B)
+	 *   ap_rt_data : 0x100..0x19b (156 B)
+	 */
+#define CCIF_UP_HEADER_OFFSET	0xF0U
+
 	for (i = 0; i < pkt_len; i += 4) {
 		uint32_t w = 0;
 
 		memcpy(&w, &pkt[i], 4);
-		writel(w, priv->ap_ccif_base + APCCIF_CHDATA + i);
+		writel(w, priv->ap_ccif_base + APCCIF_CHDATA + CCIF_UP_HEADER_OFFSET + i);
 	}
 	wmb();
 	writel(1U << MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_BUSY);
 	writel(MT6785_H2D_SRAM,       priv->ap_ccif_base + APCCIF_TCHNUM);
 
 	dev_info(priv->dev,
-		 "sent Stage-13 ap_query_md_v2_1 (%u B in H2D_SRAM, rt=%u B @ MD 0x%08x)\n",
-		 pkt_len, rt_len, q.ap_runtime_data_addr);
+		 "sent Stage-15 ap_query_md_v2_1 (%u B @ CHDATA+0x%x, rt=%u B @ MD 0x%08x)\n",
+		 pkt_len, CCIF_UP_HEADER_OFFSET, rt_len, q.ap_runtime_data_addr);
 	return 0;
 }
