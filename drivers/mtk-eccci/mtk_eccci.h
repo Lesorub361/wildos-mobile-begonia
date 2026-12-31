@@ -142,6 +142,8 @@ int eccci_hw_map_show(struct seq_file *m, void *v);
 int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_dump_md_ccif0_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap);
+int eccci_set_md_srcclkena(bool enable, uint32_t *before_out, uint32_t *after_out);
+int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap);
 
 #endif /* __KERNEL__ */
 

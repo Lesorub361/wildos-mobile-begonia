@@ -53,6 +53,10 @@ static bool md_pwr_enable;
 module_param(md_pwr_enable, bool, 0444);
 MODULE_PARM_DESC(md_pwr_enable, "Enable MD power domain, CCIF0 clocks, and ap_ccif0 IRQ (default: false)");
 
+static bool md_srcclkena_enable;
+module_param(md_srcclkena_enable, bool, 0444);
+MODULE_PARM_DESC(md_srcclkena_enable, "Set INFRA_AO_MD_SRCCLKENA (0x10000f0c) |= 0x21 (default: false)");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -311,6 +315,12 @@ static int eccci_md_stats_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_md_stats_ro);
 
+static int eccci_md_boot_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_md_boot_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_md_boot_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -458,6 +468,12 @@ static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device
 		priv->clks_enabled = false;
 	}
 	if (priv->pwr_enabled) {
+		if (md_srcclkena_enable) {
+			uint32_t b = 0, a = 0;
+
+			eccci_set_md_srcclkena(false, &b, &a);
+			dev_info(&pdev->dev, "MD_SRCCLKENA off: 0x%08x -> 0x%08x\n", b, a);
+		}
 		pm_runtime_put_sync(&pdev->dev);
 		priv->pwr_enabled = false;
 	}
@@ -496,8 +512,14 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		if (md_pwr_enable) {
 			int hw_ret = mtk_eccci_enable_hw(priv, pdev);
 
-			if (hw_ret)
+			if (hw_ret) {
 				dev_warn(&pdev->dev, "md_pwr_enable failed: %d\n", hw_ret);
+			} else if (md_srcclkena_enable) {
+				uint32_t b = 0, a = 0;
+
+				if (eccci_set_md_srcclkena(true, &b, &a) == 0)
+					dev_info(&pdev->dev, "MD_SRCCLKENA on: 0x%08x -> 0x%08x\n", b, a);
+			}
 		}
 	}
 
@@ -514,6 +536,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_ccif0_ro_fops);
 		debugfs_create_file("md_ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_md_ccif0_ro_fops);
 		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
+		debugfs_create_file("md_boot_ro", 0444, priv->dbg_dir, priv, &eccci_md_boot_ro_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 

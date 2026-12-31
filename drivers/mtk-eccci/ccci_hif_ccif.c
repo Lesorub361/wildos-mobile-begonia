@@ -8,6 +8,7 @@
  */
 
 #include <linux/io.h>
+#include <linux/arm-smccc.h>
 #include <linux/kernel.h>
 #include <linux/seq_file.h>
 
@@ -126,5 +127,53 @@ int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
 	seq_printf(m, "SMC_CCCI_CONTROL:  0x%08lx\n", MTK_SIP_CCCI_CONTROL);
 	seq_printf(m, "SMC_EMIMPU_READ:   0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_READ);
 	seq_printf(m, "SMC_EMIMPU_WRITE:  0x%08lx\n", MTK_SIP_KERNEL_EMIMPU_WRITE);
+	return 0;
+}
+
+int eccci_set_md_srcclkena(bool enable, uint32_t *before_out, uint32_t *after_out)
+{
+	void __iomem *reg;
+	uint32_t before, val;
+
+	reg = ioremap(MT6785_INFRA_AO_BASE + MT6785_INFRA_AO_MD_SRCCLKENA, 4);
+	if (!reg)
+		return -ENOMEM;
+
+	before = readl(reg);
+	val = before & ~0xFFU;
+	if (enable)
+		val |= 0x21U;
+	writel(val, reg);
+	if (after_out)
+		*after_out = readl(reg);
+	if (before_out)
+		*before_out = before;
+
+	iounmap(reg);
+	return 0;
+}
+
+int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap)
+{
+	void __iomem *bvec;
+	struct arm_smccc_res res;
+
+	if (!allow_ioremap) {
+		seq_puts(m, "status: skipped (pass map_ccif_ro=1)\n");
+		return 0;
+	}
+
+	bvec = ioremap(MT6785_MD_BOOT_VECTOR_EN, 4);
+	if (bvec) {
+		seq_printf(m, "MD_BOOT_VECTOR_EN (0x20000024): 0x%08x\n", readl(bvec));
+		iounmap(bvec);
+	} else {
+		seq_puts(m, "MD_BOOT_VECTOR_EN (0x20000024): ioremap_failed\n");
+	}
+
+	/* Safe read-only ATF SiP query: EMIMPU_READ region 0 / offset 0 */
+	arm_smccc_smc(MTK_SIP_KERNEL_EMIMPU_READ, 0, 0, 0, 0, 0, 0, 0, &res);
+	seq_printf(m, "SMC_EMIMPU_READ(0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+		   res.a0, res.a1, res.a2, res.a3);
 	return 0;
 }
