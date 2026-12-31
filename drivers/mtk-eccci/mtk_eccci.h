@@ -118,6 +118,9 @@ struct eccci_priv {
 	bool                       dt_matched;
 	const char                *md1img_path;
 	int                        last_parse_err;
+	bool                       has_md_attr_node;
+	uint32_t                   md_drdi_rf_set_idx;
+	uint32_t                   md_product_model_id;
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };
@@ -128,6 +131,7 @@ int eccci_parse_md1img_file(const char *path, struct eccci_md_image_info *info,
 struct seq_file;
 int eccci_hw_map_show(struct seq_file *m, void *v);
 int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap);
+int eccci_dump_md_ccif0_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap);
 
 #endif /* __KERNEL__ */

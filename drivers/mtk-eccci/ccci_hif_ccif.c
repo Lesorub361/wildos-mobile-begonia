@@ -63,6 +63,33 @@ int eccci_dump_ccif0_ro(struct seq_file *m, bool allow_ioremap)
 	return 0;
 }
 
+int eccci_dump_md_ccif0_ro(struct seq_file *m, bool allow_ioremap)
+{
+	void __iomem *md_ccif;
+
+	if (!allow_ioremap) {
+		seq_puts(m, "status: skipped (pass map_ccif_ro=1 to enable read-only ioremap)\n");
+		return 0;
+	}
+
+	md_ccif = ioremap(MT6785_MD_CCIF0_BASE, MT6785_MD_CCIF0_SIZE);
+	if (!md_ccif) {
+		seq_puts(m, "status: ioremap_failed\n");
+		return -ENOMEM;
+	}
+
+	seq_puts(m, "status: mapped_ro\n");
+	seq_printf(m, "MDCCIF_CON    (0x00): 0x%08x\n", readl(md_ccif + APCCIF_CON));
+	seq_printf(m, "MDCCIF_BUSY   (0x04): 0x%08x\n", readl(md_ccif + APCCIF_BUSY));
+	seq_printf(m, "MDCCIF_START  (0x08): 0x%08x\n", readl(md_ccif + APCCIF_START));
+	seq_printf(m, "MDCCIF_TCHNUM (0x0c): 0x%08x\n", readl(md_ccif + APCCIF_TCHNUM));
+	seq_printf(m, "MDCCIF_RCHNUM (0x10): 0x%08x\n", readl(md_ccif + APCCIF_RCHNUM));
+	seq_printf(m, "MDCCIF_ACK    (0x14): 0x%08x\n", readl(md_ccif + APCCIF_ACK));
+
+	iounmap(md_ccif);
+	return 0;
+}
+
 int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
 {
 	void __iomem *infra_ao;

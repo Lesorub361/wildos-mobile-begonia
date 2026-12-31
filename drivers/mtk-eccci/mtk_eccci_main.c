@@ -122,6 +122,22 @@ static void eccci_discover_reserved_mem(struct eccci_priv *priv)
 	of_node_put(rmem_root);
 }
 
+static void eccci_discover_md_attr(struct eccci_priv *priv)
+{
+	struct device_node *np;
+
+	np = of_find_node_by_path("/md_attr_node");
+	if (!np)
+		return;
+
+	priv->has_md_attr_node = true;
+	(void)of_property_read_u32(np, "mediatek,md_drdi_rf_set_idx",
+				   &priv->md_drdi_rf_set_idx);
+	(void)of_property_read_u32(np, "mediatek,md_product_name_model_id",
+				   &priv->md_product_model_id);
+	of_node_put(np);
+}
+
 static int eccci_refresh_md1img(struct eccci_priv *priv)
 {
 	int ret;
@@ -167,6 +183,10 @@ static int eccci_status_show(struct seq_file *m, void *v)
 	seq_printf(m, "md1img_sections: %u\n", priv->img.num_sections);
 	seq_printf(m, "md1img_truncated: %s\n", priv->img.truncated ? "true" : "false");
 	seq_printf(m, "last_parse_err: %d\n", priv->last_parse_err);
+	seq_printf(m, "has_md_attr_node: %s\n", priv->has_md_attr_node ? "true" : "false");
+	seq_printf(m, "md_drdi_rf_set_idx: %u (0x%x)\n",
+		   priv->md_drdi_rf_set_idx, priv->md_drdi_rf_set_idx);
+	seq_printf(m, "md_product_model_id: 0x%08x\n", priv->md_product_model_id);
 	mutex_unlock(&priv->lock);
 
 	return 0;
@@ -267,6 +287,12 @@ static int eccci_ccif0_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_ccif0_ro);
 
+static int eccci_md_ccif0_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_md_ccif0_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_md_ccif0_ro);
+
 static int eccci_md_stats_ro_show(struct seq_file *m, void *v)
 {
 	return eccci_dump_md_stats_ro(m, map_ccif_ro);
@@ -358,6 +384,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, priv);
 
 	eccci_discover_reserved_mem(priv);
+	eccci_discover_md_attr(priv);
 
 	if (parse_on_probe)
 		(void)eccci_refresh_md1img(priv);
@@ -370,6 +397,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("load_plan", 0444, priv->dbg_dir, priv, &eccci_load_plan_fops);
 		debugfs_create_file("hw_map", 0444, priv->dbg_dir, priv, &eccci_hw_map_fops);
 		debugfs_create_file("ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_ccif0_ro_fops);
+		debugfs_create_file("md_ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_md_ccif0_ro_fops);
 		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
