@@ -121,6 +121,8 @@ RU_MAP = {
     "Nothing playing": "Ничего не играет",
     "Tap to open Music": "Нажмите для музыки",
     "Drag to move · drag to the edge for a new page": "Тяните для переноса",
+    "Computer": "Компьютер",
+    "Not paired": "Не подключён",
     "Favourites": "Избранное",
     "Add from Contacts": "Добавить из контактов",
     "Weather": "Погода",
