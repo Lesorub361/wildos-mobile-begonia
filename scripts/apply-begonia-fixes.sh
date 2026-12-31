@@ -75,3 +75,20 @@ if [ -f "${ROOT}${UCM_SRC}" ]; then
   ln -sf "$UCM_SRC" "${ROOT}/usr/share/alsa/ucm2/conf.d/mt6785mt6359/mt6785mt6359.conf"
   echo "OK: linked mt6785-begonia UCM2 profile into conf.d"
 fi
+
+# 6. Install begonia-android.desktop (bypasses wild-shell's Waydroid.desktop filter in apps.cpp)
+if [ -d "${ROOT}/home/wild/.local/share/applications" ] || [ -z "$ROOT" ]; then
+  mkdir -p "${ROOT}/home/wild/.local/share/applications"
+  cat > "${ROOT}/home/wild/.local/share/applications/begonia-android.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Android (Waydroid)
+Comment=Run Android apps (LineageOS 20 VANILLA)
+Exec=waydroid show-full-ui
+Icon=/usr/share/icons/hicolor/512x512/apps/waydroid.png
+Terminal=false
+Categories=Utility;System;
+EOF
+  chown wild:wild "${ROOT}/home/wild/.local/share/applications/begonia-android.desktop" 2>/dev/null || true
+  echo "OK: installed begonia-android.desktop"
+fi
