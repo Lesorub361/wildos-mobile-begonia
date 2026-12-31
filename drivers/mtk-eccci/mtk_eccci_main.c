@@ -67,6 +67,10 @@ static bool md_let_go;
 module_param(md_let_go, bool, 0444);
 MODULE_PARM_DESC(md_let_go, "Write 1 to MD_BOOT_VECTOR_EN (0x20000024) after load (default: false)");
 
+static bool md_send_hs1;
+module_param(md_send_hs1, bool, 0444);
+MODULE_PARM_DESC(md_send_hs1, "Send minimal CCCI HS1 ACK doorbell on H2D_SRAM after HS1 IRQ (default: false)");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -451,7 +455,7 @@ static int eccci_ccif0_sram_show(struct seq_file *m, void *v)
 		memcpy(w, priv->sram_rx_buf, sizeof(w));
 		seq_printf(m, "ccci_hdr: data0=0x%08x len=0x%08x ch=0x%08x res=0x%08x\n",
 			   w[0], w[1], w[2], w[3]);
-		for (i = 0; i < 64; i += 16)
+		for (i = 0; i < 192; i += 16)
 			seq_printf(m, "%03x: %*ph\n", i, 16, &priv->sram_rx_buf[i]);
 	} else if (priv->ap_ccif_base) {
 		uint8_t live[64];
@@ -610,8 +614,25 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 			if (!hw_ret && md_load_fw) {
 				int lret = eccci_load_md1_fw(priv, true);
 
-				if (!lret && md_let_go)
+				if (!lret && md_let_go) {
 					(void)eccci_md1_let_go(priv, true);
+					if (md_send_hs1 && priv->ap_ccif_base) {
+						uint32_t busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+
+						if (!(busy & (1U << MT6785_H2D_SRAM))) {
+							/* Write minimal CCCI control ACK hdr to H2D_SRAM */
+							writel(0x8e000000U, priv->ap_ccif_base + APCCIF_CHDATA + 0x00);
+							writel(0x00000000U, priv->ap_ccif_base + APCCIF_CHDATA + 0x04);
+							writel(0x00000001U, priv->ap_ccif_base + APCCIF_CHDATA + 0x08);
+							writel(0x5555ffffU, priv->ap_ccif_base + APCCIF_CHDATA + 0x0c);
+							wmb();
+							writel(1U << MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_BUSY);
+							writel(MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_TCHNUM);
+							dev_info(&pdev->dev, "sent minimal HS1 ACK doorbell on H2D_SRAM (ch=%u)\n",
+								 MT6785_H2D_SRAM);
+						}
+					}
+				}
 			}
 		}
 	}
