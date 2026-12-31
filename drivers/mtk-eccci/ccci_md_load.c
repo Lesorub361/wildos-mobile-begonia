@@ -207,3 +207,103 @@ int eccci_dump_md_load_ro(struct seq_file *m, struct eccci_priv *priv)
 	seq_printf(m, "md_boot_stats_after: 0x%08x\n", priv->md_boot_stats_after);
 	return 0;
 }
+
+/*
+ * Stage 12: Build real ccci_runtime_feature[39] response in mblock-20
+ * (0x8e000000) using the exact live feature_set[] received in HS1, then
+ * notify MD1 over AP_CCIF0 H2D_SRAM (channel 15).
+ */
+#define CCCI_RT_FEATURE_COUNT		39U
+#define CCCI_FEATURE_NOT_EXIST		0U
+#define CCCI_FEATURE_NOT_SUPPORT	1U
+#define CCCI_FEATURE_MUST_SUPPORT	2U
+
+struct ccci_rt_feature_hdr {
+	uint8_t  feature_id;
+	uint8_t  support_info;
+	uint8_t  reserved[2];
+	uint32_t data_len;
+} __attribute__((packed));
+
+struct ccci_rt_boot_info {
+	uint32_t boot_channel;
+	uint32_t booting_start_id;
+	uint32_t boot_attributes;
+	uint32_t boot_ready_id;
+} __attribute__((packed));
+
+int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
+{
+	const struct eccci_mem_region *nc_smem = &priv->mem[2]; /* mblock-20 */
+	uint64_t smem_base;
+	void *rt_virt;
+	uint8_t *p;
+	uint32_t i, total_len = 0, busy;
+	const uint8_t *md_feat = &priv->sram_rx_buf[0x14];
+
+	if (!priv->ap_ccif_base)
+		return -ENODEV;
+
+	smem_base = nc_smem->found_in_dt ? nc_smem->actual_base : nc_smem->expected_base;
+	rt_virt = memremap(smem_base, 0x10000, MEMREMAP_WB);
+	if (!rt_virt)
+		return -ENOMEM;
+
+	memset(rt_virt, 0, 0x1000);
+	p = (uint8_t *)rt_virt;
+
+	for (i = 0; i < CCCI_RT_FEATURE_COUNT; i++) {
+		struct ccci_rt_feature_hdr hdr;
+		uint8_t md_mask = md_feat[i] & 0x0fU;
+		uint8_t md_ver  = (md_feat[i] >> 4) & 0x0fU;
+
+		memset(&hdr, 0, sizeof(hdr));
+		hdr.feature_id = (uint8_t)i;
+
+		if (i == 0) {
+			/* BOOT_INFO (MUST_SUPPORT) */
+			struct ccci_rt_boot_info bi;
+
+			memset(&bi, 0, sizeof(bi));
+			bi.boot_channel = 0;     /* CCCI_CONTROL_RX */
+			bi.booting_start_id = 0; /* NORMAL_BOOT_ID */
+			hdr.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			hdr.data_len = sizeof(bi);
+			memcpy(p, &hdr, sizeof(hdr));
+			p += sizeof(hdr);
+			memcpy(p, &bi, sizeof(bi));
+			p += sizeof(bi);
+			total_len += (uint32_t)(sizeof(hdr) + sizeof(bi));
+		} else {
+			uint8_t reply_mask = (md_mask == CCCI_FEATURE_NOT_EXIST) ?
+					     CCCI_FEATURE_NOT_EXIST :
+					     CCCI_FEATURE_NOT_SUPPORT;
+			hdr.support_info = (uint8_t)(reply_mask | (md_ver << 4));
+			hdr.data_len = 0;
+			memcpy(p, &hdr, sizeof(hdr));
+			p += sizeof(hdr);
+			total_len += (uint32_t)sizeof(hdr);
+		}
+	}
+
+	wmb();
+	memunmap(rt_virt);
+
+	busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+	if (busy & (1U << MT6785_H2D_SRAM))
+		return -EBUSY;
+
+	/* Send CCCI_CONTROL_TX header referencing runtime_data @ mblock-20 */
+	writel((uint32_t)smem_base, priv->ap_ccif_base + APCCIF_CHDATA + 0x00);
+	writel(total_len,           priv->ap_ccif_base + APCCIF_CHDATA + 0x04);
+	writel(0x00000001U,         priv->ap_ccif_base + APCCIF_CHDATA + 0x08); /* CCCI_CONTROL_TX */
+	writel(0x5555ffffU,         priv->ap_ccif_base + APCCIF_CHDATA + 0x0c); /* MD_INIT_CHK_ID */
+	wmb();
+	writel(1U << MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_BUSY);
+	writel(MT6785_H2D_SRAM,       priv->ap_ccif_base + APCCIF_TCHNUM);
+
+	dev_info(priv->dev,
+		 "sent Stage-12 runtime_data (%u features, %u bytes @ 0x%llx) on H2D_SRAM\n",
+		 CCCI_RT_FEATURE_COUNT, total_len, (unsigned long long)smem_base);
+	return 0;
+}

@@ -158,6 +158,7 @@ int eccci_set_md_srcclkena(bool enable, uint32_t *before_out, uint32_t *after_ou
 int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load);
 int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot);
+int eccci_send_hs1_runtime_data(struct eccci_priv *priv);
 int eccci_dump_md_load_ro(struct seq_file *m, struct eccci_priv *priv);
 
 #endif /* __KERNEL__ */

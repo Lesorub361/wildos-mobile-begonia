@@ -23,6 +23,7 @@
 #include <linux/clk.h>
 #include <linux/pm_runtime.h>
 #include <linux/interrupt.h>
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/resource.h>
 #include <linux/debugfs.h>
@@ -617,20 +618,9 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 				if (!lret && md_let_go) {
 					(void)eccci_md1_let_go(priv, true);
 					if (md_send_hs1 && priv->ap_ccif_base) {
-						uint32_t busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
-
-						if (!(busy & (1U << MT6785_H2D_SRAM))) {
-							/* Write minimal CCCI control ACK hdr to H2D_SRAM */
-							writel(0x8e000000U, priv->ap_ccif_base + APCCIF_CHDATA + 0x00);
-							writel(0x00000000U, priv->ap_ccif_base + APCCIF_CHDATA + 0x04);
-							writel(0x00000001U, priv->ap_ccif_base + APCCIF_CHDATA + 0x08);
-							writel(0x5555ffffU, priv->ap_ccif_base + APCCIF_CHDATA + 0x0c);
-							wmb();
-							writel(1U << MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_BUSY);
-							writel(MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_TCHNUM);
-							dev_info(&pdev->dev, "sent minimal HS1 ACK doorbell on H2D_SRAM (ch=%u)\n",
-								 MT6785_H2D_SRAM);
-						}
+						/* Wait briefly for MD1 HS1 packet before replying */
+						msleep(200);
+						(void)eccci_send_hs1_runtime_data(priv);
 					}
 				}
 			}
