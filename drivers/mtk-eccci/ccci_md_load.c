@@ -40,7 +40,7 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 	const struct eccci_mem_region *md_mem = &priv->mem[1]; /* mblock-19 */
 	struct file *f;
 	void *kbuf;
-	void __iomem *dst_base;
+	void *dst_base;
 	uint64_t mem_base, mem_size, write_off = 0;
 	uint32_t i, sec_loaded = 0;
 	int ret = 0;
@@ -67,9 +67,13 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 		return ret;
 	}
 
-	dst_base = ioremap_wc(mem_base, mem_size);
+	dst_base = memremap(mem_base, mem_size, MEMREMAP_WB);
+	if (!dst_base)
+		dst_base = memremap(mem_base, mem_size, MEMREMAP_WT);
+	if (!dst_base)
+		dst_base = memremap(mem_base, mem_size, MEMREMAP_WC);
 	if (!dst_base) {
-		dev_err(priv->dev, "ioremap_wc(0x%llx, 0x%llx) failed\n",
+		dev_err(priv->dev, "memremap(0x%llx, 0x%llx) failed\n",
 			(unsigned long long)mem_base, (unsigned long long)mem_size);
 		ret = -ENOMEM;
 		goto out_close;
@@ -104,14 +108,16 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 					s->name, (unsigned long long)sec_off, ret);
 				goto out_unmap;
 			}
-			memcpy_toio(dst_base + write_off + sec_off, kbuf, (size_t)nread);
+			memcpy((uint8_t *)dst_base + write_off + sec_off, kbuf, (size_t)nread);
 			sec_off += (uint64_t)nread;
 			rem -= (uint64_t)nread;
 		}
 
 		if (sec_loaded == 0) {
-			uint32_t w0 = readl(dst_base + write_off);
-			uint32_t w1 = readl(dst_base + write_off + 4);
+			uint32_t w0 = 0, w1 = 0;
+
+			memcpy(&w0, (uint8_t *)dst_base + write_off, sizeof(w0));
+			memcpy(&w1, (uint8_t *)dst_base + write_off + 4, sizeof(w1));
 
 			priv->fw_first_word0 = w0;
 			priv->fw_first_word1 = w1;
@@ -132,7 +138,7 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 		 priv->fw_first_word0, priv->fw_first_word1);
 
 out_unmap:
-	iounmap(dst_base);
+	memunmap(dst_base);
 out_close:
 	filp_close(f, NULL);
 	kfree(kbuf);
