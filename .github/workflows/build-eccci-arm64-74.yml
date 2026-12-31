@@ -1,0 +1,73 @@
+name: Build mtk_eccci.ko (ARM64 Linux 7.4)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'drivers/mtk-eccci/config-begonia-7.4.aarch64'
+      - '.github/workflows/build-eccci-arm64-74.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-arm64-74-module:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Install clang/lld and kernel build deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            clang lld llvm bc bison flex libelf-dev libssl-dev \
+            curl tar xz-utils make pahole python3
+
+      - name: Fetch Linux 7.4 source tree
+        run: |
+          mkdir -p "$RUNNER_TEMP/ksrc"
+          curl -sSL -f "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/snapshot/linux-7.4.tar.gz" \
+            -o "$RUNNER_TEMP/linux-7.4.tar.gz"
+          tar -xzf "$RUNNER_TEMP/linux-7.4.tar.gz" -C "$RUNNER_TEMP/ksrc" --strip-components=1
+          rm -f "$RUNNER_TEMP/linux-7.4.tar.gz"
+          ls -la "$RUNNER_TEMP/ksrc/Makefile"
+
+      - name: Prepare ARM64 Linux 7.4 headers with begonia config
+        run: |
+          KDIR="$RUNNER_TEMP/ksrc"
+          cp drivers/mtk-eccci/config-begonia-7.4.aarch64 "$KDIR/.config"
+          # Disable Rust/sig/CFI mismatch only for module build-tree prep so we don't need rustc 1.100
+          "$KDIR/scripts/config" --file "$KDIR/.config" \
+            --disable RUST \
+            --disable MODULE_SIG \
+            --disable MODULE_SIG_ALL \
+            --disable CFI \
+            --disable CFI_CLANG \
+            --set-str LOCALVERSION ""
+          make -C "$KDIR" ARCH=arm64 LLVM=1 olddefconfig
+          make -C "$KDIR" ARCH=arm64 LLVM=1 -j"$(nproc)" modules_prepare
+
+      - name: Build mtk_eccci.ko for ARM64 Linux 7.4
+        run: |
+          KDIR="$RUNNER_TEMP/ksrc"
+          make -C "$KDIR" ARCH=arm64 LLVM=1 \
+            M="$PWD/drivers/mtk-eccci" \
+            CONFIG_MTK_ECCCI_PROBE=m \
+            KBUILD_MODPOST_WARN=1 \
+            modules
+          file drivers/mtk-eccci/mtk_eccci.ko
+          modinfo drivers/mtk-eccci/mtk_eccci.ko
+
+      - name: Upload ARM64 Linux 7.4 mtk_eccci.ko
+        uses: actions/upload-artifact@v4
+        with:
+          name: mtk-eccci-arm64-linux-7.4
+          path: drivers/mtk-eccci/mtk_eccci.ko
+          retention-days: 14
