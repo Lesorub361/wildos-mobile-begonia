@@ -41,17 +41,51 @@ def main():
         "enable QML_XHR_ALLOW_FILE_READ in main.cpp",
     )
 
-    # 3. Register "sysmon" in AddWidgetSheet.qml
+    # 3. Register "sysmon" and translate AddWidgetSheet.qml + bottom safe area
     sheet = os.path.join(pkg_dir, "qml", "AddWidgetSheet.qml")
     patch_file(
         sheet,
+        '    readonly property var widgets: [\n'
+        '        { id: "weather", name: "Weather", about: "Temperature and the day ahead.",\n'
+        '          absent: "Not on this phone yet. There is no weather service.", ready: hasWeather },\n'
+        '        { id: "favourites", name: "Favourites", about: "Call or text the people you star in Contacts.",\n'
+        '          absent: "", ready: true },\n'
+        '        { id: "media", name: "Music", about: "What is playing, with play and pause.",\n'
+        '          absent: "", ready: true },\n'
         '        { id: "timer", name: "Timer", about: "A running timer at the foot of home.",\n'
-        '          absent: "Not on this phone yet. There is no clock app.", ready: hasTimer }',
-        '        { id: "timer", name: "Timer", about: "A running timer at the foot of home.",\n'
-        '          absent: "Not on this phone yet. There is no clock app.", ready: hasTimer },\n'
-        '        { id: "sysmon", name: "Монитор системы", about: "Графики CPU, GPU, RAM и температуры в реальном времени.",\n'
-        '          absent: "", ready: true }',
-        "AddWidgetSheet.qml sysmon entry",
+        '          absent: "Not on this phone yet. There is no clock app.", ready: hasTimer }\n'
+        '    ]',
+        '    readonly property var widgets: [\n'
+        '        { id: "weather", name: "Погода", about: "Температура и прогноз на день.",\n'
+        '          absent: "Пока недоступно: нет службы погоды.", ready: hasWeather },\n'
+        '        { id: "favourites", name: "Избранное", about: "Звонки и сообщения избранным контактам.",\n'
+        '          absent: "", ready: true },\n'
+        '        { id: "media", name: "Музыка", about: "Текущий трек, пауза и запуск.",\n'
+        '          absent: "", ready: true },\n'
+        '        { id: "timer", name: "Таймер", about: "Активный таймер на главном экране.",\n'
+        '          absent: "Пока недоступно: нет приложения часов.", ready: hasTimer },\n'
+        '        { id: "sysmon", name: "Монитор системы", about: "Графики CPU, GPU, RAM и температуры.",\n'
+        '          absent: "", ready: true }\n'
+        '    ]',
+        "AddWidgetSheet.qml Russian widgets + sysmon entry",
+    )
+    patch_file(
+        sheet,
+        '                text: "WIDGETS"',
+        '                text: "ВИДЖЕТЫ"',
+        "AddWidgetSheet.qml WIDGETS header",
+    )
+    patch_file(
+        sheet,
+        '                            text: parent.parent.added ? "Remove" : "Add"',
+        '                            text: parent.parent.added ? "Убрать" : "Добавить"',
+        "AddWidgetSheet.qml Add/Remove button",
+    )
+    patch_file(
+        sheet,
+        '        height: column.height + Theme.u(40)',
+        '        height: column.height + Theme.u(64)',
+        "AddWidgetSheet.qml bottom safe-area padding",
     )
 
     # 4. Wire showSysmon & SysmonCard into Home.qml
