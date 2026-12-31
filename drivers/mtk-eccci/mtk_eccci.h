@@ -138,6 +138,10 @@ struct eccci_priv {
 	bool                       md_boot_triggered;
 	uint32_t                   md_boot_stats_before;
 	uint32_t                   md_boot_stats_after;
+	void __iomem              *ap_ccif_base;
+	uint32_t                   last_rchnum;
+	uint32_t                   sram_rx_count;
+	uint8_t                    sram_rx_buf[512];
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };

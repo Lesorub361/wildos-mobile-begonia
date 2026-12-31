@@ -23,6 +23,7 @@
 #include <linux/clk.h>
 #include <linux/pm_runtime.h>
 #include <linux/interrupt.h>
+#include <linux/io.h>
 #include <linux/resource.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
@@ -30,6 +31,7 @@
 #include <linux/slab.h>
 #include <linux/mutex.h>
 
+#include "mt6785_modem_hw.h"
 #include "mtk_eccci.h"
 #include "ccci_shm.h"
 
@@ -406,10 +408,56 @@ ATTRIBUTE_GROUPS(eccci);
 static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 {
 	struct eccci_priv *priv = data;
+	uint32_t rchnum;
 
 	atomic_inc(&priv->ccif0_irq_count);
+	if (!priv->ap_ccif_base)
+		return IRQ_HANDLED;
+
+	rchnum = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+	if (!rchnum)
+		return IRQ_NONE;
+
+	priv->last_rchnum = rchnum;
+
+	/* Bit 15 = D2H_SRAM: capture 512-byte mailbox SRAM message from MD1 */
+	if (rchnum & (1U << MT6785_D2H_SRAM)) {
+		uint32_t i;
+
+		for (i = 0; i < MT6785_CCIF_SRAM_SIZE; i += 4) {
+			uint32_t w = readl(priv->ap_ccif_base + APCCIF_CHDATA + i);
+
+			memcpy(&priv->sram_rx_buf[i], &w, 4);
+		}
+		priv->sram_rx_count++;
+	}
+
+	/* Deassert level-triggered IRQ 295 cleanly */
+	writel(rchnum, priv->ap_ccif_base + APCCIF_ACK);
 	return IRQ_HANDLED;
 }
+
+static int eccci_ccif0_sram_show(struct seq_file *m, void *v)
+{
+	struct eccci_priv *priv = m->private;
+	uint32_t i;
+
+	seq_printf(m, "irq_count: %d\n", atomic_read(&priv->ccif0_irq_count));
+	seq_printf(m, "last_rchnum: 0x%08x\n", priv->last_rchnum);
+	seq_printf(m, "sram_rx_count: %u\n", priv->sram_rx_count);
+	if (priv->sram_rx_count > 0) {
+		uint32_t w[4];
+
+		memcpy(w, priv->sram_rx_buf, sizeof(w));
+		seq_printf(m, "ccci_hdr: data0=0x%08x len=0x%08x ch=0x%08x res=0x%08x\n",
+			   w[0], w[1], w[2], w[3]);
+		for (i = 0; i < 64; i += 16) {
+			seq_printf(m, "%03x: %*ph\n", i, 16, &priv->sram_rx_buf[i]);
+		}
+	}
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_ccif0_sram);
 
 static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *pdev)
 {
@@ -446,6 +494,10 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 	priv->clks_enabled = true;
 
 	if (priv->irq_ap > 0) {
+		priv->ap_ccif_base = ioremap(MT6785_AP_CCIF0_BASE, MT6785_AP_CCIF0_SIZE);
+		if (!priv->ap_ccif_base)
+			dev_warn(&pdev->dev, "ioremap(AP_CCIF0) failed; IRQ ACK disabled\n");
+
 		ret = devm_request_irq(&pdev->dev, priv->irq_ap, mtk_eccci_ccif0_irq,
 				       IRQF_TRIGGER_LOW, "mtk-eccci-ccif0", priv);
 		if (ret)
@@ -472,6 +524,14 @@ err_pwr:
 
 static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device *pdev)
 {
+	if (priv->irq_requested) {
+		disable_irq(priv->irq_ap);
+		priv->irq_requested = false;
+	}
+	if (priv->ap_ccif_base) {
+		iounmap(priv->ap_ccif_base);
+		priv->ap_ccif_base = NULL;
+	}
 	if (priv->clks_enabled) {
 		if (!IS_ERR_OR_NULL(priv->clk_dpmaif))
 			clk_disable_unprepare(priv->clk_dpmaif);
@@ -558,6 +618,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
 		debugfs_create_file("md_boot_ro", 0444, priv->dbg_dir, priv, &eccci_md_boot_ro_fops);
 		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
+		debugfs_create_file("ccif0_sram", 0444, priv->dbg_dir, priv, &eccci_ccif0_sram_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 
