@@ -314,6 +314,68 @@ struct ccci_rt_misc_element {
 #define SMEM_SIZE_CCISM_MCU_EXP	0x1e400U
 #define SMEM_INIT_CLEAR_SIZE	0x100000U	/* 1 MiB */
 
+#define CCCI_RBF_HEADER		0xEE0000EEU
+#define CCCI_RBF_FOOTER		0xFF0000FFU
+#define CCCI_RBF_CTL_LEN	(8U + 24U + 8U) /* 40 bytes */
+
+struct ccci_hw_ringbuf_ctl {
+	uint32_t rx_read;
+	uint32_t rx_write;
+	uint32_t rx_length;
+	uint32_t tx_read;
+	uint32_t tx_write;
+	uint32_t tx_length;
+} __attribute__((packed));
+
+static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t tx_size)
+{
+	uint32_t buflen = CCCI_RBF_CTL_LEN + rx_size + tx_size;
+	struct ccci_hw_ringbuf_ctl ctl;
+	uint32_t hdr = CCCI_RBF_HEADER;
+	uint32_t ftr = CCCI_RBF_FOOTER;
+
+	if (rx_size == 0 && tx_size == 0)
+		return 0;
+
+	memset(buf, 0, buflen);
+	memcpy(buf + 0, &hdr, 4);
+	memcpy(buf + 4, &hdr, 4);
+	memset(&ctl, 0, sizeof(ctl));
+	ctl.rx_length = rx_size;
+	ctl.tx_length = tx_size;
+	memcpy(buf + 8, &ctl, sizeof(ctl));
+	memcpy(buf + buflen - 8, &ftr, 4);
+	memcpy(buf + buflen - 4, &ftr, 4);
+	return buflen;
+}
+
+static void eccci_init_hw_ringbufs(uint8_t *smem_base)
+{
+	static const uint32_t rx_q[9] = {
+		80 * 1024, 80 * 1024, 40 * 1024, 80 * 1024,
+		20 * 1024, 20 * 1024, 64 * 1024, 0, 8 * 1024
+	};
+	static const uint32_t tx_q[9] = {
+		128 * 1024, 40 * 1024, 8 * 1024, 40 * 1024,
+		20 * 1024, 20 * 1024, 64 * 1024, 0, 8 * 1024
+	};
+	static const uint32_t rx_exp[7] = {
+		12 * 1024, 32 * 1024, 8 * 1024, 0, 0, 0, 8 * 1024
+	};
+	static const uint32_t tx_exp[7] = {
+		12 * 1024, 32 * 1024, 8 * 1024, 0, 0, 0, 8 * 1024
+	};
+	uint32_t off, i;
+
+	off = SMEM_OFF_CCISM_MCU;
+	for (i = 0; i < 9; i++)
+		off += eccci_init_one_ringbuf(smem_base + off, rx_q[i], tx_q[i]);
+
+	off = SMEM_OFF_CCISM_MCU_EXP;
+	for (i = 0; i < 7; i++)
+		off += eccci_init_one_ringbuf(smem_base + off, rx_exp[i], tx_exp[i]);
+}
+
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 {
 	const struct eccci_mem_region *nc_smem = &priv->mem[2]; /* mblock-20 */
@@ -439,6 +501,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
+	eccci_init_hw_ringbufs((uint8_t *)rt_virt);
 	eccci_flush_dcache_range(rt_virt, SMEM_INIT_CLEAR_SIZE);
 	wmb();
 	memunmap(rt_virt);
