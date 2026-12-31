@@ -451,9 +451,19 @@ static int eccci_ccif0_sram_show(struct seq_file *m, void *v)
 		memcpy(w, priv->sram_rx_buf, sizeof(w));
 		seq_printf(m, "ccci_hdr: data0=0x%08x len=0x%08x ch=0x%08x res=0x%08x\n",
 			   w[0], w[1], w[2], w[3]);
-		for (i = 0; i < 64; i += 16) {
+		for (i = 0; i < 64; i += 16)
 			seq_printf(m, "%03x: %*ph\n", i, 16, &priv->sram_rx_buf[i]);
+	} else if (priv->ap_ccif_base) {
+		uint8_t live[64];
+
+		for (i = 0; i < sizeof(live); i += 4) {
+			uint32_t w = readl(priv->ap_ccif_base + APCCIF_CHDATA + i);
+
+			memcpy(&live[i], &w, 4);
 		}
+		seq_puts(m, "live_apccif_chdata:\n");
+		for (i = 0; i < sizeof(live); i += 16)
+			seq_printf(m, "%03x: %*ph\n", i, 16, &live[i]);
 	}
 	return 0;
 }
