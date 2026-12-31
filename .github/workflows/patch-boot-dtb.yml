@@ -1,0 +1,80 @@
+name: Patch begonia 7.4 boot.img DTB with mtk-eccci
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/patch-boot-dtb.yml'
+      - 'drivers/mtk-eccci/tools/patch-begonia-dtb.py'
+
+permissions:
+  contents: read
+
+jobs:
+  patch-boot-dtb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dtc and python3
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends device-tree-compiler git curl python3
+
+      - name: Fetch AOSP mkbootimg tools
+        run: |
+          git clone --depth 1 https://android.googlesource.com/platform/system/tools/mkbootimg "$RUNNER_TEMP/mkbootimg"
+          chmod +x "$RUNNER_TEMP/mkbootimg/mkbootimg.py" "$RUNNER_TEMP/mkbootimg/unpack_bootimg.py"
+
+      - name: Download begonia-wildos-csot-boot.img
+        run: |
+          curl -sSL -f -o "$RUNNER_TEMP/orig-boot.img" \
+            "https://github.com/Lesorub361/wildos-mobile-begonia/releases/download/v0.1.0-alpha-71/begonia-wildos-csot-boot.img"
+          ls -lh "$RUNNER_TEMP/orig-boot.img"
+          sha256sum "$RUNNER_TEMP/orig-boot.img"
+
+      - name: Unpack, patch DTB, repack, and verify boot.img
+        run: |
+          MKBOOT="$RUNNER_TEMP/mkbootimg/mkbootimg.py"
+          UNPACK="$RUNNER_TEMP/mkbootimg/unpack_bootimg.py"
+          mkdir -p "$RUNNER_TEMP/bimg"
+          python3 "$UNPACK" --boot_img "$RUNNER_TEMP/orig-boot.img" --out "$RUNNER_TEMP/bimg" > "$RUNNER_TEMP/unpack.txt"
+          cat "$RUNNER_TEMP/unpack.txt"
+
+          CMDLINE="$(sed -n 's/^command line args: //p' "$RUNNER_TEMP/unpack.txt" | head -n 1)"
+          python3 drivers/mtk-eccci/tools/patch-begonia-dtb.py \
+            "$RUNNER_TEMP/bimg/dtb" "$RUNNER_TEMP/bimg/dtb.patched"
+
+          ls -lh "$RUNNER_TEMP/bimg/dtb" "$RUNNER_TEMP/bimg/dtb.patched"
+          dtc -I dtb -O dts "$RUNNER_TEMP/bimg/dtb.patched" 2>/dev/null | grep -A 12 "mtk-eccci@10209000"
+
+          python3 "$MKBOOT" \
+            --header_version 2 \
+            --kernel "$RUNNER_TEMP/bimg/kernel" \
+            --ramdisk "$RUNNER_TEMP/bimg/ramdisk" \
+            --recovery_dtbo "$RUNNER_TEMP/bimg/recovery_dtbo" \
+            --dtb "$RUNNER_TEMP/bimg/dtb.patched" \
+            --dtb_offset 0x4bc80000 \
+            --base 0x0 \
+            --kernel_offset 0x40080000 \
+            --ramdisk_offset 0x47c80000 \
+            --tags_offset 0x4bc80000 \
+            --pagesize 2048 \
+            --cmdline "$CMDLINE" \
+            --output "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img"
+
+          ls -lh "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img"
+          mkdir -p "$RUNNER_TEMP/verify"
+          python3 "$UNPACK" --boot_img "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img" --out "$RUNNER_TEMP/verify"
+          dtc -I dtb -O dts "$RUNNER_TEMP/verify/dtb" 2>/dev/null | grep -q "mtk-eccci@10209000"
+          echo "PASS: verified mtk-eccci@10209000 inside repacked boot.img"
+          sha256sum "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img"
+
+      - name: Upload patched boot.img artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: begonia-wildos-csot-eccci-boot
+          path: ${{ runner.temp }}/begonia-wildos-csot-eccci-boot.img
+          retention-days: 7
