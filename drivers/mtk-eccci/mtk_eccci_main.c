@@ -417,7 +417,7 @@ ATTRIBUTE_GROUPS(eccci);
 static void mtk_eccci_hs1_work(struct work_struct *work)
 {
 	struct eccci_priv *priv = container_of(work, struct eccci_priv, hs1_work);
-	uint32_t rch, i;
+	uint32_t rch;
 
 	if (priv->hs1_reply_sent)
 		return;
@@ -447,15 +447,62 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
 		dev_info(priv->dev, "post-EX_ACK +50ms APCCIF_RCHNUM=0x%08x\n", rch);
 
-		for (i = 0; i < 64; i += 16) {
-			uint32_t w[4];
+		/* Stage 19: complete HIF_EX_CLEARQ_ACK (ch=17) if bit 18 set */
+		if (rch & (1U << MT6785_D2H_EXCEPTION_CLEARQ_DONE)) {
+			writel(rch, priv->ap_ccif_base + APCCIF_ACK);
+			busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+			if (!(busy & (1U << MT6785_H2D_EXCEPTION_CLEARQ_ACK))) {
+				writel(1U << MT6785_H2D_EXCEPTION_CLEARQ_ACK,
+				       priv->ap_ccif_base + APCCIF_BUSY);
+				writel(MT6785_H2D_EXCEPTION_CLEARQ_ACK,
+				       priv->ap_ccif_base + APCCIF_TCHNUM);
+				dev_info(priv->dev, "sent H2D_EXCEPTION_CLEARQ_ACK (ch=%u)\n",
+					 MT6785_H2D_EXCEPTION_CLEARQ_ACK);
+			}
+			msleep(100);
+			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+			dev_info(priv->dev, "post-CLEARQ_ACK +100ms APCCIF_RCHNUM=0x%08x\n", rch);
+		}
 
-			w[0] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 0);
-			w[1] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 4);
-			w[2] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 8);
-			w[3] = readl(priv->ap_ccif_base + APCCIF_CHDATA + i + 12);
-			dev_info(priv->dev, "post-EX_ACK CHDATA+%02x: %08x %08x %08x %08x\n",
-				 i, w[0], w[1], w[2], w[3]);
+		/* Scan mblock-20 (0x8e000000, first 4 KiB) for MD1 exception text */
+		{
+			const struct eccci_mem_region *nc = &priv->mem[2];
+			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
+			void *v = memremap(base, 0x10000, MEMREMAP_WB);
+
+			if (v) {
+				uint8_t *b = (uint8_t *)v;
+				char line[65];
+				uint32_t off, k, found = 0;
+
+#ifdef CONFIG_ARM64
+				for (off = 0; off < 0x1000; off += 64)
+					asm volatile("dc civac, %0" :: "r"(b + off) : "memory");
+				asm volatile("dsb sy" ::: "memory");
+#endif
+				for (off = 0; off < 0x1000 && found < 6; off += 64) {
+					bool printable = false;
+
+					for (k = 0; k < 64; k++) {
+						uint8_t c = b[off + k];
+
+						if (c >= 0x20 && c <= 0x7e) {
+							line[k] = (char)c;
+							printable = true;
+						} else {
+							line[k] = '.';
+						}
+					}
+					line[64] = '\0';
+					if (printable && b[off] != 0) {
+						dev_info(priv->dev, "smem+%03x: %s\n", off, line);
+						found++;
+					}
+				}
+				if (!found)
+					dev_info(priv->dev, "smem+000..fff: no printable ASCII lines\n");
+				memunmap(v);
+			}
 		}
 	}
 }
