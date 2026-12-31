@@ -147,7 +147,7 @@ Card {
                 Canvas {
                     id: cpuCanvas
                     anchors.fill: parent
-                    anchors.topMargin: Theme.u(28)
+                    anchors.topMargin: Theme.u(42)
                     onPaint: root.drawSpark(cpuCanvas, root.cpuHist, "#4FC3F7", "rgba(79,195,247,0.18)")
                 }
                 Column {
@@ -190,7 +190,7 @@ Card {
                 Canvas {
                     id: gpuCanvas
                     anchors.fill: parent
-                    anchors.topMargin: Theme.u(28)
+                    anchors.topMargin: Theme.u(42)
                     onPaint: root.drawSpark(gpuCanvas, root.gpuHist, "#FFB74D", "rgba(255,183,77,0.18)")
                 }
                 Column {
@@ -233,7 +233,7 @@ Card {
                 Canvas {
                     id: ramCanvas
                     anchors.fill: parent
-                    anchors.topMargin: Theme.u(28)
+                    anchors.topMargin: Theme.u(42)
                     onPaint: root.drawSpark(ramCanvas, root.ramHist, "#81C784", "rgba(129,199,132,0.18)")
                 }
                 Column {

@@ -100,3 +100,22 @@ EOF
   chown wild:wild "${ROOT}/home/wild/.local/share/applications/begonia-android.desktop" 2>/dev/null || true
   echo "OK: installed begonia-android.desktop + hicolor icon"
 fi
+
+# 7. Ensure user icons render under wild-shell's forced Adwaita icon theme
+if [ -f "${ROOT}/usr/share/icons/hicolor/index.theme" ]; then
+  mkdir -p "${ROOT}/home/wild/.local/share/icons/hicolor"
+  cp -f "${ROOT}/usr/share/icons/hicolor/index.theme" "${ROOT}/home/wild/.local/share/icons/hicolor/index.theme"
+  chown wild:wild "${ROOT}/home/wild/.local/share/icons/hicolor/index.theme" 2>/dev/null || true
+fi
+mkdir -p "${ROOT}/usr/share/icons/hicolor/scalable/apps" "${ROOT}/usr/share/icons/Adwaita/scalable/apps"
+for f in "${ROOT}/home/wild/.local/share/icons/hicolor/scalable/apps/"*.svg; do
+  [ -f "$f" ] || continue
+  base="$(basename "$f")"
+  ln -sf "/home/wild/.local/share/icons/hicolor/scalable/apps/${base}" "${ROOT}/usr/share/icons/hicolor/scalable/apps/${base}"
+  ln -sf "/home/wild/.local/share/icons/hicolor/scalable/apps/${base}" "${ROOT}/usr/share/icons/Adwaita/scalable/apps/${base}"
+done
+if [ -z "$ROOT" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
+  gtk-update-icon-cache -f -t /usr/share/icons/hicolor 2>/dev/null || true
+  gtk-update-icon-cache -f -t /usr/share/icons/Adwaita 2>/dev/null || true
+fi
+echo "OK: synced user app icons into hicolor & Adwaita"
