@@ -65,3 +65,13 @@ echo "OK: patched $DESK -> $APP_ROOT"
 EOF
 chmod 0755 "${ROOT}/usr/local/bin/begonia-fix-browser"
 echo "OK: installed /usr/local/bin/begonia-fix-browser"
+
+# 5. Wire ALSA UCM2 profile for mt6785-begonia (fixes silent Speaker & missing Mic)
+UCM_SRC="/usr/share/alsa/ucm2/MediaTek/mt6785-begonia/mt6785-begonia.conf"
+if [ -f "${ROOT}${UCM_SRC}" ]; then
+  mkdir -p "${ROOT}/usr/share/alsa/ucm2/conf.d/mt6785-mt6359"
+  mkdir -p "${ROOT}/usr/share/alsa/ucm2/conf.d/mt6785mt6359"
+  ln -sf "$UCM_SRC" "${ROOT}/usr/share/alsa/ucm2/conf.d/mt6785-mt6359/mt6785-mt6359.conf"
+  ln -sf "$UCM_SRC" "${ROOT}/usr/share/alsa/ucm2/conf.d/mt6785mt6359/mt6785mt6359.conf"
+  echo "OK: linked mt6785-begonia UCM2 profile into conf.d"
+fi
