@@ -25,6 +25,23 @@
 
 #define ECCCI_LOAD_CHUNK_SIZE	(64U * 1024U)
 
+static void eccci_flush_dcache_range(void *addr, size_t len)
+{
+#ifdef CONFIG_ARM64
+	uintptr_t start = (uintptr_t)addr & ~63UL;
+	uintptr_t end   = ((uintptr_t)addr + len + 63UL) & ~63UL;
+	uintptr_t cur;
+
+	for (cur = start; cur < end; cur += 64)
+		asm volatile("dc civac, %0" :: "r"(cur) : "memory");
+	asm volatile("dsb sy" ::: "memory");
+#else
+	(void)addr;
+	(void)len;
+	wmb();
+#endif
+}
+
 static bool eccci_is_boot_section(const struct eccci_md_section *s)
 {
 	if (!s)
@@ -127,6 +144,7 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 		sec_loaded++;
 	}
 
+	eccci_flush_dcache_range(dst_base, (size_t)write_off);
 	wmb();
 	priv->fw_loaded = (sec_loaded > 0);
 	priv->fw_bytes_loaded = write_off;
@@ -326,6 +344,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
+	eccci_flush_dcache_range(rt_virt, 0x1000);
 	wmb();
 	memunmap(rt_virt);
 
