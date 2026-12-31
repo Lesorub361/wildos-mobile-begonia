@@ -28,6 +28,7 @@
 #include <linux/mutex.h>
 
 #include "mtk_eccci.h"
+#include "ccci_shm.h"
 
 static char *md1img_path = "/dev/sdc19";
 module_param(md1img_path, charp, 0444);
@@ -218,6 +219,31 @@ static int eccci_sections_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_sections);
 
+static int eccci_load_plan_show(struct seq_file *m, void *v)
+{
+	struct eccci_priv *priv = m->private;
+	struct ccci_load_plan plan;
+	const struct eccci_mem_region *md_mem = &priv->mem[1]; /* mblock-19 */
+
+	mutex_lock(&priv->lock);
+	eccci_build_load_plan(&priv->img,
+			      md_mem->found_in_dt ? md_mem->actual_base : md_mem->expected_base,
+			      md_mem->found_in_dt ? md_mem->actual_size : md_mem->expected_size,
+			      &plan);
+	mutex_unlock(&priv->lock);
+
+	seq_printf(m, "mem_base: 0x%010llx\n", (unsigned long long)plan.mem_base);
+	seq_printf(m, "mem_size: 0x%08llx\n", (unsigned long long)plan.mem_size);
+	seq_printf(m, "boot_section_count: %u\n", plan.boot_section_count);
+	seq_printf(m, "required_bytes: 0x%08llx\n", (unsigned long long)plan.required_bytes);
+	seq_printf(m, "has_md1rom: %s\n", plan.has_md1rom ? "true" : "false");
+	seq_printf(m, "has_md1drdi: %s\n", plan.has_md1drdi ? "true" : "false");
+	seq_printf(m, "has_md1dsp: %s\n", plan.has_md1dsp ? "true" : "false");
+	seq_printf(m, "fits_in_reserved_mem: %s\n", plan.fits_in_reserved_mem ? "true" : "false");
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_load_plan);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -312,6 +338,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("status", 0444, priv->dbg_dir, priv, &eccci_status_fops);
 		debugfs_create_file("reserved_mem", 0444, priv->dbg_dir, priv, &eccci_reserved_mem_fops);
 		debugfs_create_file("md1img_sections", 0444, priv->dbg_dir, priv, &eccci_sections_fops);
+		debugfs_create_file("load_plan", 0444, priv->dbg_dir, priv, &eccci_load_plan_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 
