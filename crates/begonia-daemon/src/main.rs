@@ -136,7 +136,11 @@ fn set_profile(name: &str) -> Result<String, &'static str> {
     Ok(name.to_string())
 }
 
-fn handle_client(stream: UnixStream, profile: Arc<Mutex<String>>) {
+fn handle_client(
+    stream: UnixStream,
+    profile: Arc<Mutex<String>>,
+    cached_json: Arc<Mutex<String>>,
+) {
     let Ok(read_stream) = stream.try_clone() else {
         return;
     };
@@ -146,9 +150,12 @@ fn handle_client(stream: UnixStream, profile: Arc<Mutex<String>>) {
     if reader.read_line(&mut line).is_ok() {
         let parts: Vec<&str> = line.trim().split_whitespace().collect();
         let resp = match parts.as_slice() {
-            ["GET"] => {
+            ["GET"] => cached_json.lock().unwrap().clone(),
+            ["GET_FRESH"] => {
                 let p = profile.lock().unwrap().clone();
-                build_status_json(&p)
+                let j = build_status_json(&p);
+                *cached_json.lock().unwrap() = j.clone();
+                j
             }
             ["BRIGHTNESS", v] => match v.parse::<i64>() {
                 Ok(n) => match set_brightness_pct(n) {
@@ -166,12 +173,14 @@ fn handle_client(stream: UnixStream, profile: Arc<Mutex<String>>) {
             },
             ["PROFILE", name] => match set_profile(name) {
                 Ok(applied) => {
-                    *profile.lock().unwrap() = applied;
+                    *profile.lock().unwrap() = applied.clone();
+                    let j = build_status_json(&applied);
+                    *cached_json.lock().unwrap() = j;
                     "OK".to_string()
                 }
                 Err(e) => format!("ERR {}", e),
             },
-            _ => "ERR commands: GET | BRIGHTNESS <0-100> | LED <0-12> | PROFILE <powersave|balanced|performance>".to_string(),
+            _ => "ERR commands: GET | GET_FRESH | BRIGHTNESS <0-100> | LED <0-12> | PROFILE <powersave|balanced|performance>".to_string(),
         };
         let _ = writer.write_all(resp.as_bytes());
         let _ = writer.write_all(b"\n");
@@ -185,11 +194,14 @@ fn main() {
     }
 
     let profile = Arc::new(Mutex::new("balanced".to_string()));
+    let cached_json = Arc::new(Mutex::new(build_status_json("balanced")));
     let status_profile = Arc::clone(&profile);
+    let status_cache = Arc::clone(&cached_json);
 
     thread::spawn(move || loop {
         let p = status_profile.lock().unwrap().clone();
         let json = build_status_json(&p);
+        *status_cache.lock().unwrap() = json.clone();
         if fs::write(STATUS_TMP, json).is_ok() {
             let _ = fs::rename(STATUS_TMP, STATUS_OUT);
         }
@@ -199,6 +211,7 @@ fn main() {
     let listener = UnixListener::bind(SOCK_PATH).expect("bind /run/begonia-daemon/control.sock");
     for conn in listener.incoming().flatten() {
         let p = Arc::clone(&profile);
-        thread::spawn(move || handle_client(conn, p));
+        let c = Arc::clone(&cached_json);
+        thread::spawn(move || handle_client(conn, p, c));
     }
 }
