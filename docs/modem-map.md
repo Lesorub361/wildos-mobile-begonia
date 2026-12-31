@@ -47,6 +47,25 @@ Read-only inventory captured from the live Redmi Note 8 Pro (`wildos-begonia`, L
 - First section name: `md1rom`
 - First section size: `0x018b2610` (`25,896,464` bytes, ~`24.7 MiB`)
 
+### Full `md1img` Section Table (24 sections, read-only parse)
+
+| # | Offset | Size | Name |
+| ---: | --- | --- | --- |
+| 0 | `0x00000000` | `24.70 MiB` | `md1rom` (signed w/ `cert1`+`cert2`) |
+| 1–2 | `0x018b2810` | `1709 B` / `957 B` | `cert1` / `cert2` |
+| 3 | `0x018b3680` | `1.70 MiB` | `md1drdi` (signed w/ `cert1`+`cert2`) |
+| 4–5 | `0x01a660a0` | `1709 B` / `957 B` | `cert1` / `cert2` |
+| 6 | `0x01a66f10` | `6.45 MiB` | `md1dsp` (signed w/ `cert1`+`cert2`) |
+| 7–8 | `0x020db230` | `1709 B` / `957 B` | `cert1` / `cert2` |
+| 9–16 | `0x020dc0a0` | `2–10 KiB` each | `md1_filter*` / `md1_emfilter` |
+| 17 | `0x020ee3a0` | `1.05 MiB` | `md1_dbginfodsp` |
+| 18 | `0x021f9f70` | `0.92 MiB` | `md1_dbginfo` |
+| 19 | `0x022e52e0` | `0.49 MiB` | `md1_mddbmeta` |
+| 20 | `0x02361e60` | `0.33 MiB` | `md1_mddbmetaodb` |
+| 21 | `0x023b5dc0` | `15.42 MiB` | `md1_mddb` |
+| 22 | `0x03321be0` | `7.69 MiB` | `md1_mdmlayout` |
+| 23 | `0x03ad1440` | `806 B` | `md1_file_map` |
+
 ## 5. Active Modem-Related Regulators
 
 | Regulator | State | Voltage |
