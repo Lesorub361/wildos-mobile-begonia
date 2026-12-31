@@ -20,7 +20,7 @@ if [ -f "$FSTAB" ] && ! grep -q "/dev/binderfs" "$FSTAB"; then
 fi
 
 # 2. Disable unused XDG autostart bloat (saves ~100-490 MB RAM in background)
-for f in org.gnome.Evolution-alarm-notify.desktop org.gnome.SettingsDaemon.PrintNotifications.desktop org.gnome.Software.desktop; do
+for f in org.gnome.Evolution-alarm-notify.desktop org.gnome.SettingsDaemon.PrintNotifications.desktop org.gnome.Software.desktop gnome-keyring-pkcs11.desktop gnome-keyring-secrets.desktop gnome-keyring-ssh.desktop; do
   TARGET="${ROOT}/etc/xdg/autostart/${f}"
   if [ -f "$TARGET" ]; then
     cp -n "$TARGET" "${TARGET}.begonia_bak" || true

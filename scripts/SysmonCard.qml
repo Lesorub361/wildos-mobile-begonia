@@ -94,7 +94,7 @@ Card {
 
     Timer {
         interval: 1000
-        running: root.visible
+        running: root.visible && Power.screenOn
         repeat: true
         triggeredOnStart: true
         onTriggered: root.refresh()
