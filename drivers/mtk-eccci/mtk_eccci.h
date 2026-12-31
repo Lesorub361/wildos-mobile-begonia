@@ -130,6 +130,14 @@ struct eccci_priv {
 	bool                       clks_enabled;
 	bool                       irq_requested;
 	atomic_t                   ccif0_irq_count;
+	bool                       fw_loaded;
+	uint32_t                   fw_sections_loaded;
+	uint64_t                   fw_bytes_loaded;
+	uint32_t                   fw_first_word0;
+	uint32_t                   fw_first_word1;
+	bool                       md_boot_triggered;
+	uint32_t                   md_boot_stats_before;
+	uint32_t                   md_boot_stats_after;
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };
@@ -144,6 +152,9 @@ int eccci_dump_md_ccif0_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap);
 int eccci_set_md_srcclkena(bool enable, uint32_t *before_out, uint32_t *after_out);
 int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap);
+int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load);
+int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot);
+int eccci_dump_md_load_ro(struct seq_file *m, struct eccci_priv *priv);
 
 #endif /* __KERNEL__ */
 

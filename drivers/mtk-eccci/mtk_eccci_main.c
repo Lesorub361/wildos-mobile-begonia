@@ -55,7 +55,15 @@ MODULE_PARM_DESC(md_pwr_enable, "Enable MD power domain, CCIF0 clocks, and ap_cc
 
 static bool md_srcclkena_enable;
 module_param(md_srcclkena_enable, bool, 0444);
-MODULE_PARM_DESC(md_srcclkena_enable, "Set INFRA_AO_MD_SRCCLKENA (0x10000f0c) |= 0x21 (default: false)");
+MODULE_PARM_DESC(md_srcclkena_enable, "Set INFRA_AO_MD_SRCCLKENA (0x10001f0c) |= 0x21 (default: false)");
+
+static bool md_load_fw;
+module_param(md_load_fw, bool, 0444);
+MODULE_PARM_DESC(md_load_fw, "Load MD1 boot sections from md1img into mblock-19 (default: false)");
+
+static bool md_let_go;
+module_param(md_let_go, bool, 0444);
+MODULE_PARM_DESC(md_let_go, "Write 1 to MD_BOOT_VECTOR_EN (0x20000024) after load (default: false)");
 
 static struct platform_device *eccci_standalone_pdev;
 
@@ -321,6 +329,12 @@ static int eccci_md_boot_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_md_boot_ro);
 
+static int eccci_md_load_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_md_load_ro(m, m->private);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_md_load_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -499,6 +513,9 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	eccci_discover_reserved_mem(priv);
 	eccci_discover_md_attr(priv);
 
+	if (parse_on_probe)
+		(void)eccci_refresh_md1img(priv);
+
 	if (priv->dt_matched) {
 		priv->clk_ap = devm_clk_get_optional(&pdev->dev, "infra-ccif-ap");
 		priv->clk_md = devm_clk_get_optional(&pdev->dev, "infra-ccif-md");
@@ -520,11 +537,14 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 				if (eccci_set_md_srcclkena(true, &b, &a) == 0)
 					dev_info(&pdev->dev, "MD_SRCCLKENA on: 0x%08x -> 0x%08x\n", b, a);
 			}
+			if (!hw_ret && md_load_fw) {
+				int lret = eccci_load_md1_fw(priv, true);
+
+				if (!lret && md_let_go)
+					(void)eccci_md1_let_go(priv, true);
+			}
 		}
 	}
-
-	if (parse_on_probe)
-		(void)eccci_refresh_md1img(priv);
 
 	priv->dbg_dir = debugfs_create_dir(MTK_ECCCI_DRV_NAME, NULL);
 	if (!IS_ERR_OR_NULL(priv->dbg_dir)) {
@@ -537,6 +557,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("md_ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_md_ccif0_ro_fops);
 		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
 		debugfs_create_file("md_boot_ro", 0444, priv->dbg_dir, priv, &eccci_md_boot_ro_fops);
+		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}
 
