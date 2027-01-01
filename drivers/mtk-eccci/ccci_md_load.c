@@ -164,6 +164,10 @@ out_close:
 	return ret;
 }
 
+static bool md_reset_ccif;
+module_param(md_reset_ccif, bool, 0444);
+MODULE_PARM_DESC(md_reset_ccif, "Reset AP_MD1_CCIF via INFRA_AO 0x150/0x154 bit 8 and write nbrt footer");
+
 int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 {
 	void __iomem *bvec;
@@ -178,8 +182,39 @@ int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 		return -EINVAL;
 	}
 
-	/* Clear stale CCIF0 SRAM and any latched RCHNUM before releasing MD1 */
-	if (priv->ap_ccif_base) {
+	/* Optional exact MT6785 ccci_reset_ccif_hw() before releasing MD1 */
+	if (md_reset_ccif && priv->ap_ccif_base) {
+		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x200);
+		void __iomem *md_ccif = ioremap(MT6785_MD_CCIF0_BASE, MT6785_AP_CCIF0_SIZE);
+		const struct eccci_mem_region *nc = &priv->mem[2];
+		uint32_t md_nc_base = (uint32_t)((nc->found_in_dt ?
+						  nc->actual_base : nc->expected_base) -
+						 0x40000000ULL);
+		uint32_t i;
+
+		if (iao) {
+			writel(BIT(8), iao + 0x150);
+			wmb();
+			udelay(10);
+			writel(BIT(8), iao + 0x154);
+			wmb();
+			iounmap(iao);
+		}
+		for (i = 0; i < MT6785_CCIF_SRAM_SIZE; i += 4) {
+			writel(0U, priv->ap_ccif_base + APCCIF_CHDATA + i);
+			if (md_ccif)
+				writel(0U, md_ccif + APCCIF_CHDATA + i);
+		}
+		if (md_ccif)
+			iounmap(md_ccif);
+		/* Write exact nbrt / SMEM_USER_RAW_MDSS_DBG footer */
+		writel(0x7274626EU, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 12);
+		writel(md_nc_base + 0x800U, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 8);
+		writel(0x3800U, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 4);
+		wmb();
+		dev_info(priv->dev, "ccci_reset_ccif_hw done (nbrt MDSS @ 0x%08x size=0x3800)\n",
+			 md_nc_base + 0x800U);
+	} else if (priv->ap_ccif_base) {
 		uint32_t i, old_r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
 
 		if (old_r)
