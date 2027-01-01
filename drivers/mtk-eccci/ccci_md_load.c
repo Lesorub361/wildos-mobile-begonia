@@ -433,13 +433,13 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2 || i == 14 || i == 17 || i == 18 ||
+		} else if (i == 1 || i == 2 || i == 17 || i == 18 ||
 			   i == 26 || i == 28) {
 			/*
 			 * Exact MD_RUNTIME_FEATURE_ID indices (ccci_modem.h):
 			 *   1  = EXCEPTION_SHARE_MEMORY (0x00000, 64K)
 			 *   2  = CCIF_SHARE_MEMORY      (0x29000, 721K)
-			 *   14 = CCISM_SHARE_MEMORY     (0x10000, 32K)
+			 *   14 = CCISM_SHARE_MEMORY     (SCP: NOT_SUPPORT on mainline 7.4)
 			 *   17 = DT_NETD_SHARE_MEMORY   (0x19000, 8K)
 			 *   18 = DT_USB_SHARE_MEMORY    (0x1b000, 4K)
 			 *   26 = AUDIO_RAW_SHARE_MEMORY (0x1c000, 52K)
@@ -453,9 +453,6 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			} else if (i == 2) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU;
 				sm.size = SMEM_SIZE_CCISM_MCU;
-			} else if (i == 14) {
-				sm.addr = md_nc_base + SMEM_OFF_CCISM_SCP;
-				sm.size = SMEM_SIZE_CCISM_SCP;
 			} else if (i == 17) {
 				sm.addr = md_nc_base + SMEM_OFF_NETD;
 				sm.size = SMEM_SIZE_NETD;

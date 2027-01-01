@@ -427,19 +427,31 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 	if (!priv->ap_ccif_base)
 		return;
 
-	/* Poll post-HS1 response every 250ms up to 10s */
+	/* Poll post-HS1 response every 250ms up to 10s, tracing MD1_BOOT_STATS */
 	{
-		uint32_t step;
+		void __iomem *md_stats = ioremap(MT6785_MD1_CFG_BASE, 0x100);
+		uint32_t step, last_st = 0xffffffffU;
 
 		for (step = 1; step <= 40; step++) {
+			uint32_t st = md_stats ? readl(md_stats + 0x00) : 0;
+
 			msleep(250);
+			if (md_stats)
+				st = readl(md_stats + 0x00);
 			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+			if (st != last_st || step == 1 || step == 4 || step == 8 || step == 12) {
+				dev_info(priv->dev, "post-HS1 +%ums stats=0x%08x rchnum=0x%08x\n",
+					 step * 250, st, rch);
+				last_st = st;
+			}
 			if (rch) {
 				dev_info(priv->dev, "post-HS1 +%ums APCCIF_RCHNUM=0x%08x\n",
 					 step * 250, rch);
 				break;
 			}
 		}
+		if (md_stats)
+			iounmap(md_stats);
 		if (!rch)
 			dev_info(priv->dev, "post-HS1 +10000ms APCCIF_RCHNUM=0x00000000 (clean!)\n");
 	}
@@ -535,7 +547,7 @@ static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 
 	priv->last_rchnum = rchnum;
 
-	if (atomic_read(&priv->ccif0_irq_count) <= 8)
+	if (atomic_read(&priv->ccif0_irq_count) <= 24)
 		dev_info(priv->dev, "CCIF0 IRQ #%d rchnum=0x%08x\n",
 			 atomic_read(&priv->ccif0_irq_count), rchnum);
 
