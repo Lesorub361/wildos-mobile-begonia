@@ -478,25 +478,42 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 				writel(rch, priv->ap_ccif_base + APCCIF_ACK);
 		}
 
-		/* Stage 23: dump hex + ASCII of EX_DBG (0x0000) and +0x1000 in mblock-20 */
+		/* Stage 27: dump MDSS_DBG ex_overview_t (0x8e000800) + ASCII scan 0x0800..0x4000 */
 		{
 			const struct eccci_mem_region *nc = &priv->mem[2];
 			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base, 0x2000, MEMREMAP_WB);
+			void *v = memremap(base, 0x4000, MEMREMAP_WB);
 
 			if (v) {
 				uint8_t *b = (uint8_t *)v;
-				uint32_t off;
+				uint32_t off, k, found = 0;
 
 #ifdef CONFIG_ARM64
-				for (off = 0; off < 0x2000; off += 64)
+				for (off = 0; off < 0x4000; off += 64)
 					asm volatile("dc civac, %0" :: "r"(b + off) : "memory");
 				asm volatile("dsb sy" ::: "memory");
 #endif
-				for (off = 0; off < 0x100; off += 16)
-					dev_info(priv->dev, "ex0+%03x: %*ph\n", off, 16, b + off);
-				for (off = 0x1000; off < 0x1100; off += 16)
-					dev_info(priv->dev, "ex1+%03x: %*ph\n", off - 0x1000, 16, b + off);
+				for (off = 0x0800; off < 0x0900; off += 16)
+					dev_info(priv->dev, "mdss+%03x: %*ph\n", off - 0x0800, 16, b + off);
+
+				/* Also emit any >=8-char printable ASCII runs in 0x0800..0x4000 */
+				for (off = 0x0800; off < 0x3fc0 && found < 8; off++) {
+					uint32_t run = 0;
+
+					while (off + run < 0x4000 && run < 64 &&
+					       b[off + run] >= 0x20 && b[off + run] <= 0x7e)
+						run++;
+					if (run >= 8) {
+						char str[65];
+
+						for (k = 0; k < run; k++)
+							str[k] = (char)b[off + k];
+						str[run] = '\0';
+						dev_info(priv->dev, "mdss_str+%04x: %s\n", off, str);
+						found++;
+						off += run;
+					}
+				}
 				memunmap(v);
 			}
 		}
