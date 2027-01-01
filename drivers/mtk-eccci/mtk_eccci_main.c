@@ -435,19 +435,47 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 	if (!priv->ap_ccif_base)
 		return;
 
-	/* Poll post-HS1 response every 250ms up to 10s, tracing MD1_BOOT_STATS */
+	/*
+	 * Stage-43 high-speed oscilloscope: sample MD1_BOOT_STATS, APCCIF_RCHNUM,
+	 * and MD1_BOOT_STATS_SELECT every 10ms for the first 300ms (catching the
+	 * exact +120ms event!), then every 250ms up to 10s.
+	 */
 	{
-		void __iomem *md_stats = ioremap(MT6785_MD1_CFG_BASE, 0x100);
-		uint32_t step, last_st = 0xffffffffU;
+		void __iomem *md_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
+		uint32_t step, last_st = 0xffffffffU, last_rch = 0xffffffffU;
 
-		for (step = 1; step <= 40; step++) {
-			uint32_t st = md_stats ? readl(md_stats + 0x00) : 0;
+		rch = 0;
+		for (step = 1; step <= 30; step++) {
+			uint32_t st, sel1 = 0;
+
+			msleep(10);
+			st = md_stats ? readl(md_stats + 0x00) : 0;
+			if (md_stats) {
+				writel(1U, md_stats + 0x400);
+				wmb();
+				sel1 = readl(md_stats + 0x00);
+				writel(0U, md_stats + 0x400);
+				wmb();
+			}
+			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+			if (st != last_st || rch != last_rch || (step % 2) == 1) {
+				dev_info(priv->dev,
+					 "osc +%3ums st0=0x%08x st1=0x%08x rch=0x%08x irqc=%d lrch=0x%08x\n",
+					 step * 10, st, sel1, rch,
+					 atomic_read(&priv->ccif0_irq_count), priv->last_rchnum);
+				last_st = st;
+				last_rch = rch;
+			}
+			if (rch & (1U << MT6785_D2H_EXCEPTION_INIT))
+				break;
+		}
+		for (step = 2; !(rch & (1U << MT6785_D2H_EXCEPTION_INIT)) && step <= 40; step++) {
+			uint32_t st;
 
 			msleep(250);
-			if (md_stats)
-				st = readl(md_stats + 0x00);
+			st = md_stats ? readl(md_stats + 0x00) : 0;
 			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-			if (st != last_st || step == 1 || step == 4 || step == 8 || step == 12) {
+			if (st != last_st || step == 4 || step == 8 || step == 12) {
 				dev_info(priv->dev, "post-HS1 +%ums stats=0x%08x rchnum=0x%08x\n",
 					 step * 250, st, rch);
 				last_st = st;
