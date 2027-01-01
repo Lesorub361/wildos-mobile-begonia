@@ -80,6 +80,10 @@ static bool md_ungate_all_ccif;
 module_param(md_ungate_all_ccif, bool, 0444);
 MODULE_PARM_DESC(md_ungate_all_ccif, "Ungate INFRA CCIF1/2/3/4, PMIC_MD, AUXADC_MD, MD_TMP_SHARE clocks");
 
+static bool md_poll_only;
+module_param(md_poll_only, bool, 0444);
+MODULE_PARM_DESC(md_poll_only, "Do not request hard IRQ 295; poll APCCIF_RCHNUM from workqueue");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -684,12 +688,16 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		if (!priv->ap_ccif_base)
 			dev_warn(&pdev->dev, "ioremap(AP_CCIF0) failed; IRQ ACK disabled\n");
 
-		ret = devm_request_irq(&pdev->dev, priv->irq_ap, mtk_eccci_ccif0_irq,
-				       IRQF_TRIGGER_LOW, "mtk-eccci-ccif0", priv);
-		if (ret)
-			dev_warn(&pdev->dev, "request_irq(%d) failed: %d\n", priv->irq_ap, ret);
-		else
-			priv->irq_requested = true;
+		if (!md_poll_only) {
+			ret = devm_request_irq(&pdev->dev, priv->irq_ap, mtk_eccci_ccif0_irq,
+					       IRQF_TRIGGER_LOW, "mtk-eccci-ccif0", priv);
+			if (ret)
+				dev_warn(&pdev->dev, "request_irq(%d) failed: %d\n", priv->irq_ap, ret);
+			else
+				priv->irq_requested = true;
+		} else {
+			dev_info(&pdev->dev, "md_poll_only=1: skipping hard IRQ %d\n", priv->irq_ap);
+		}
 	}
 
 	dev_info(&pdev->dev, "MD power domain ON, CCIF0/DPMAIF clocks ON (irq_ap=%d req=%d)\n",
@@ -788,8 +796,33 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 			if (!hw_ret && md_load_fw) {
 				int lret = eccci_load_md1_fw(priv, true);
 
-				if (!lret && md_let_go)
+				if (!lret && md_let_go) {
 					(void)eccci_md1_let_go(priv, true);
+					if (md_poll_only && priv->ap_ccif_base) {
+						uint32_t w;
+
+						for (w = 0; w < 200; w++) {
+							uint32_t r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+
+							if (r & (1U << MT6785_D2H_SRAM)) {
+								uint32_t j;
+
+								for (j = 0; j < MT6785_CCIF_SRAM_SIZE; j += 4) {
+									uint32_t v = readl(priv->ap_ccif_base + APCCIF_CHDATA + j);
+
+									memcpy(&priv->sram_rx_buf[j], &v, 4);
+								}
+								priv->sram_rx_count++;
+								writel(r, priv->ap_ccif_base + APCCIF_ACK);
+								dev_info(priv->dev, "POLL HS1 captured rchnum=0x%08x\n", r);
+								if (md_send_hs1)
+									schedule_work(&priv->hs1_work);
+								break;
+							}
+							msleep(10);
+						}
+					}
+				}
 			}
 		}
 	}
