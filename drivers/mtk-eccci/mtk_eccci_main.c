@@ -76,6 +76,10 @@ static bool md_ex_ack;
 module_param(md_ex_ack, bool, 0444);
 MODULE_PARM_DESC(md_ex_ack, "Send H2D_EXCEPTION_ACK (ch 16) when D2H_EXCEPTION_INIT fires (default: false)");
 
+static bool md_ungate_all_ccif;
+module_param(md_ungate_all_ccif, bool, 0444);
+MODULE_PARM_DESC(md_ungate_all_ccif, "Ungate INFRA CCIF1/2/3/4, PMIC_MD, AUXADC_MD, MD_TMP_SHARE clocks");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -654,6 +658,26 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		}
 	}
 	priv->clks_enabled = true;
+
+	if (md_ungate_all_ccif) {
+		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x1000);
+
+		if (iao) {
+			/* Write-1-to-clear clock gates matching MT6785 clk-mt6785.c */
+			writel(BIT(2), iao + 0x84); /* infra_pmic_md */
+			writel(BIT(12) | BIT(13) | BIT(14) | BIT(23) | BIT(26),
+			       iao + 0x8c); /* ccif1_ap/md, auxadc_md, ccif_ap/md */
+			writel(BIT(8), iao + 0xa8); /* infra_md_tmp_share */
+			writel(BIT(16) | BIT(17) | BIT(18) | BIT(19) | BIT(28) | BIT(29),
+			       iao + 0xc4); /* ccif2/3/4 ap/md */
+			wmb();
+			dev_info(&pdev->dev,
+				 "ungated MD/CCIF1-4 clocks: sta=0x%08x 0x%08x 0x%08x 0x%08x\n",
+				 readl(iao + 0x90), readl(iao + 0x94),
+				 readl(iao + 0xac), readl(iao + 0xc8));
+			iounmap(iao);
+		}
+	}
 
 	if (priv->irq_ap > 0) {
 		priv->ap_ccif_base = ioremap(MT6785_AP_CCIF0_BASE, MT6785_AP_CCIF0_SIZE);
