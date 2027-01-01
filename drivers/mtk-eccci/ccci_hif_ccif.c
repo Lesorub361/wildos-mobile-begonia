@@ -184,26 +184,33 @@ int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap)
 		seq_puts(m, "MD_BOOT_VECTOR_EN (0x20000024): ioremap_failed\n");
 	}
 
-	/* Safe read-only ATF SiP query: EMIMPU_READ region 0 / offset 0 */
-	arm_smccc_smc(MTK_SIP_KERNEL_EMIMPU_READ, 0, 0, 0, 0, 0, 0, 0, &res);
-	seq_printf(m, "SMC_EMIMPU_READ(0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
-		   res.a0, res.a1, res.a2, res.a3);
+	/* Safe read-only ATF SiP query: EMIMPU_READ regions 0..31 + CCCI_GET_INFO(0..7) */
+	{
+		unsigned int r;
 
-	/* Safe read-only BL31 CCCI_CONTROL queries (matching omnipha/mtk-md1-boot.c) */
-	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 3, 0, 0, 0, 0, 0, &res);
-	seq_printf(m, "SMC_WAIT_BROM_PASS: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
-		   res.a0, res.a1, res.a2, res.a3);
+		for (r = 0; r < 8; r++) {
+			arm_smccc_smc(MTK_SIP_KERNEL_EMIMPU_READ, r, 0, 0, 0, 0, 0, 0, &res);
+			seq_printf(m, "SMC_EMIMPU_READ(0x%02x,0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+				   r, res.a0, res.a1, res.a2, res.a3);
+		}
+		for (r = 0; r < 8; r++) {
+			arm_smccc_smc(MTK_SIP_KERNEL_CCCI_GET_INFO, r, 0, 0, 0, 0, 0, 0, &res);
+			if (res.a0 != 0xffffffffffffffffUL)
+				seq_printf(m, "SMC_CCCI_GET_INFO(%u): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+					   r, res.a0, res.a1, res.a2, res.a3);
+		}
+	}
 
-	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 2, 0, 0, 0, 0, 0, &res);
-	seq_printf(m, "SMC_GET_BROM_RAW: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
-		   res.a0, res.a1, res.a2, res.a3);
+	/* Guard DPMAIF base probe (read-only) */
+	{
+		void __iomem *dp = ioremap(0x10014000UL, 0x100);
 
-	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 4, 0, 0, 0, 0, 0, &res);
-	seq_printf(m, "SMC_GET_BOOT_STATUS: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
-		   res.a0, res.a1, res.a2, res.a3);
-
-	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_GET_INFO, 0, 0, 0, 0, 0, 0, 0, &res);
-	seq_printf(m, "SMC_CCCI_GET_INFO(0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
-		   res.a0, res.a1, res.a2, res.a3);
+		if (dp) {
+			seq_printf(m, "DPMAIF_0x10014000: +00=0x%08x +04=0x%08x +08=0x%08x +0c=0x%08x\n",
+				   readl(dp + 0x00), readl(dp + 0x04),
+				   readl(dp + 0x08), readl(dp + 0x0c));
+			iounmap(dp);
+		}
+	}
 	return 0;
 }
