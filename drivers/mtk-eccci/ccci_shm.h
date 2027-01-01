@@ -28,7 +28,7 @@
 #define CCCI_MAX_PAYLOAD_SIZE		3584U
 #define CCCI_MAX_FRAME_SIZE		(CCCI_HDR_SIZE + CCCI_MAX_PAYLOAD_SIZE)
 
-/* Standard CCCI logical channels for MD1 */
+/* Standard CCCI logical channels for MD1 (verified against omnipha mtk-ccci-hs.h) */
 enum ccci_ch {
 	CCCI_CONTROL_RX		= 0,
 	CCCI_CONTROL_TX		= 1,
@@ -37,15 +37,15 @@ enum ccci_ch {
 	CCCI_PCM_RX		= 4,
 	CCCI_PCM_TX		= 5,
 	CCCI_UART1_RX		= 6,	/* META / MD logger */
-	CCCI_UART1_TX		= 7,
-	CCCI_UART2_RX		= 8,	/* Primary AT / SIM channel */
-	CCCI_UART2_TX		= 9,
-	CCCI_FS_RX		= 10,	/* NVRAM filesystem proxy */
-	CCCI_FS_TX		= 11,
-	CCCI_RPC_RX		= 12,
-	CCCI_RPC_TX		= 13,
-	CCCI_MD_LOG_RX		= 14,
-	CCCI_MD_LOG_TX		= 15,
+	CCCI_UART1_TX		= 8,
+	CCCI_UART2_RX		= 10,	/* Primary AT / SIM channel */
+	CCCI_UART2_TX		= 12,
+	CCCI_FS_RX		= 14,	/* NVRAM filesystem proxy */
+	CCCI_FS_TX		= 15,
+	CCCI_RPC_RX		= 32,
+	CCCI_RPC_TX		= 33,
+	CCCI_MD_LOG_RX		= 42,
+	CCCI_MD_LOG_TX		= 43,
 	CCCI_MAX_CH_NUM		= 128,
 };
 

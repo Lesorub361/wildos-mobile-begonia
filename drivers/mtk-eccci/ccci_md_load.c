@@ -470,12 +470,10 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	c_size  = c_smem->found_in_dt  ? c_smem->actual_size  : c_smem->expected_size;
 	md_nc_base = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
 
-	/* 1. Prepare runtime_feature[39] table at exact 58 KiB offset in mblock-20 (non-cacheable) */
-	rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WC);
+	/* 1. Prepare runtime_feature[39] table at exact 58 KiB offset in mblock-20 */
+	rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
 	if (!rt_virt)
-		rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WT);
-	if (!rt_virt)
-		rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
+		rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WC);
 	if (!rt_virt)
 		return -ENOMEM;
 

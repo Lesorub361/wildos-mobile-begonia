@@ -58,7 +58,30 @@ def find_soc_closing_brace(dts: str) -> int:
     return pos - 1
 
 
+MBLOCK_NOMAP_NODES = (
+    "mblock-18-ccci_tag_mem",
+    "mblock-19-md_mem_usage",
+    "mblock-20-ap_md_nc_smem",
+    "mblock-21-ap_md_c_smem",
+)
+
+
+def add_nomap_to_mblocks(dts: str) -> str:
+    for node_name in MBLOCK_NOMAP_NODES:
+        pat = re.compile(rf"({re.escape(node_name)}\s*\{{)([^}}]*?)(\}};)")
+
+        def _repl(m: re.Match[str]) -> str:
+            body = m.group(2)
+            if "no-map;" in body:
+                return m.group(0)
+            return f"{m.group(1)}{body}\t\tno-map;\n\t{m.group(3)}"
+
+        dts = pat.sub(_repl, dts, count=1)
+    return dts
+
+
 def patch_dts_text(dts: str) -> str:
+    dts = add_nomap_to_mblocks(dts)
     if NODE_MARKER in dts:
         return dts
 
