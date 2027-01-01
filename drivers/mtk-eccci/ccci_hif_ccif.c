@@ -188,5 +188,22 @@ int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap)
 	arm_smccc_smc(MTK_SIP_KERNEL_EMIMPU_READ, 0, 0, 0, 0, 0, 0, 0, &res);
 	seq_printf(m, "SMC_EMIMPU_READ(0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
 		   res.a0, res.a1, res.a2, res.a3);
+
+	/* Safe read-only BL31 CCCI_CONTROL queries (matching omnipha/mtk-md1-boot.c) */
+	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 3, 0, 0, 0, 0, 0, &res);
+	seq_printf(m, "SMC_WAIT_BROM_PASS: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+		   res.a0, res.a1, res.a2, res.a3);
+
+	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 2, 0, 0, 0, 0, 0, &res);
+	seq_printf(m, "SMC_GET_BROM_RAW: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+		   res.a0, res.a1, res.a2, res.a3);
+
+	arm_smccc_smc(MTK_SIP_CCCI_CONTROL, 6, 4, 0, 0, 0, 0, 0, &res);
+	seq_printf(m, "SMC_GET_BOOT_STATUS: a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+		   res.a0, res.a1, res.a2, res.a3);
+
+	arm_smccc_smc(MTK_SIP_KERNEL_CCCI_GET_INFO, 0, 0, 0, 0, 0, 0, 0, &res);
+	seq_printf(m, "SMC_CCCI_GET_INFO(0): a0=0x%lx a1=0x%lx a2=0x%lx a3=0x%lx\n",
+		   res.a0, res.a1, res.a2, res.a3);
 	return 0;
 }
