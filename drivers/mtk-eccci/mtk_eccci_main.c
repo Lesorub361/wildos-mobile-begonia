@@ -84,6 +84,22 @@ static bool md_poll_only;
 module_param(md_poll_only, bool, 0444);
 MODULE_PARM_DESC(md_poll_only, "Do not request hard IRQ 295; poll APCCIF_RCHNUM from workqueue");
 
+static bool md_enable_mdpll;
+module_param(md_enable_mdpll, bool, 0444);
+MODULE_PARM_DESC(md_enable_mdpll, "Enable APMIXED +0x20 bit 7 (APMIXED_MDPLLGP26M) before MD1 boot");
+
+static bool md_init_dpmaif;
+module_param(md_init_dpmaif, bool, 0444);
+MODULE_PARM_DESC(md_init_dpmaif, "Configure INFRA_DPMAIF_CTRL_REG (+0xc00) and clear DPMAIF sleep protect");
+
+static bool md_dpmaif_reset;
+module_param(md_dpmaif_reset, bool, 0444);
+MODULE_PARM_DESC(md_dpmaif_reset, "Run exact MT6785 dpmaif_hw_reset() + drv_dpmaif_intr_hw_init()");
+
+static bool md_req_wdt_irq;
+module_param(md_req_wdt_irq, bool, 0444);
+MODULE_PARM_DESC(md_req_wdt_irq, "Request mdwdt IRQ (GIC_SPI 77) and log fires");
+
 static struct platform_device *eccci_standalone_pdev;
 
 static const struct eccci_mem_region eccci_expected_mem[ECCCI_NUM_MEM_REGIONS] = {
@@ -348,6 +364,18 @@ static int eccci_md_boot_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_md_boot_ro);
 
+static int eccci_md_diag_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_md_diag_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_md_diag_ro);
+
+static int eccci_dpmaif_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dump_dpmaif_ro(m, map_ccif_ro);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_dpmaif_ro);
+
 static int eccci_md_load_ro_show(struct seq_file *m, void *v)
 {
 	return eccci_dump_md_load_ro(m, m->private);
@@ -442,11 +470,14 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 	 */
 	{
 		void __iomem *md_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
+		const struct eccci_mem_region *nc = &priv->mem[2];
+		uint64_t nc_base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
+		void *q0_va = memremap(nc_base + 0x28000ULL, 0x1000U, MEMREMAP_WB);
 		uint32_t step, last_st = 0xffffffffU, last_rch = 0xffffffffU;
 
 		rch = 0;
 		for (step = 1; step <= 30; step++) {
-			uint32_t st, sel1 = 0;
+			uint32_t st, sel1 = 0, q0_rxw = 0;
 
 			msleep(10);
 			st = md_stats ? readl(md_stats + 0x00) : 0;
@@ -457,18 +488,28 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 				writel(0U, md_stats + 0x400);
 				wmb();
 			}
+			if (q0_va) {
+#ifdef CONFIG_ARM64
+				asm volatile("dc civac, %0" :: "r"(q0_va) : "memory");
+				asm volatile("dsb sy" ::: "memory");
+#endif
+				memcpy(&q0_rxw, (uint8_t *)q0_va + 12, 4);
+			}
 			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-			if (st != last_st || rch != last_rch || (step % 2) == 1) {
+			if (st != last_st || rch != last_rch || q0_rxw != 0 || step <= 20) {
 				dev_info(priv->dev,
-					 "osc +%3ums st0=0x%08x st1=0x%08x rch=0x%08x irqc=%d lrch=0x%08x\n",
+					 "osc +%3ums st0=0x%08x st1=0x%08x rch=0x%08x irqc=%d wdtc=%d q0w=%u\n",
 					 step * 10, st, sel1, rch,
-					 atomic_read(&priv->ccif0_irq_count), priv->last_rchnum);
+					 atomic_read(&priv->ccif0_irq_count),
+					 atomic_read(&priv->wdt_irq_count), q0_rxw);
 				last_st = st;
 				last_rch = rch;
 			}
 			if (rch & (1U << MT6785_D2H_EXCEPTION_INIT))
 				break;
 		}
+		if (q0_va)
+			memunmap(q0_va);
 		for (step = 2; !(rch & (1U << MT6785_D2H_EXCEPTION_INIT)) && step <= 40; step++) {
 			uint32_t st;
 
@@ -612,6 +653,16 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 			}
 		}
 	}
+}
+
+static irqreturn_t mtk_eccci_wdt_irq(int irq, void *data)
+{
+	struct eccci_priv *priv = data;
+	int cnt = atomic_inc_return(&priv->wdt_irq_count);
+
+	if (cnt <= 8)
+		dev_warn(priv->dev, "MD_WDT IRQ #%d fired (irq=%d)!\n", cnt, irq);
+	return IRQ_HANDLED;
 }
 
 static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
@@ -759,6 +810,97 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		}
 	}
 
+	if (md_enable_mdpll) {
+		void __iomem *apm = ioremap(0x1000c000UL, 0x40);
+
+		if (apm) {
+			uint32_t before = readl(apm + 0x20);
+			uint32_t after;
+
+			writel(before | BIT(7), apm + 0x20);
+			wmb();
+			after = readl(apm + 0x20);
+			dev_info(&pdev->dev,
+				 "APMIXED_MDPLLGP26M (0x1000c020 b7): 0x%08x -> 0x%08x\n",
+				 before, after);
+			iounmap(apm);
+		}
+	}
+
+	if (md_init_dpmaif) {
+		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x1000);
+
+		if (iao) {
+			uint32_t c_before = readl(iao + 0xc00);
+			uint32_t p1_before = readl(iao + 0x250);
+			uint32_t c_val = (c_before | (0x3U << 12)) & ~(1U << 13);
+
+			writel(c_val, iao + 0xc00);
+			if (p1_before & BIT(4))
+				writel(BIT(4), iao + 0x2ac);
+			wmb();
+			dev_info(&pdev->dev,
+				 "INFRA_DPMAIF_CTRL(+c00): 0x%08x -> 0x%08x, PROT1(+250): 0x%08x -> 0x%08x\n",
+				 c_before, readl(iao + 0xc00),
+				 p1_before, readl(iao + 0x250));
+			iounmap(iao);
+		}
+	}
+
+	if (md_dpmaif_reset) {
+		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x1000);
+		void __iomem *dp_misc = ioremap(MT6785_DPMAIF_PD_MISC_BASE, 0x100);
+
+		if (iao) {
+			uint32_t cnt = 0, v;
+
+			/* Exact 4.14 dpmaif_hw_reset() (non-MT6297 / MT6785 Gen95) */
+			writel(BIT(4), iao + 0x2a8);
+			while (((readl(iao + 0x258) & BIT(4)) != BIT(4)) && cnt++ < 1000)
+				udelay(1);
+			v = readl(iao + 0x140);
+			writel(v | BIT(6), iao + 0x140);
+			wmb();
+			udelay(5);
+			v = readl(iao + 0x144);
+			writel(v | BIT(6), iao + 0x144);
+			wmb();
+			v = readl(iao + 0x150);
+			writel(v | BIT(2), iao + 0x150);
+			wmb();
+			udelay(5);
+			v = readl(iao + 0x154);
+			writel(v | BIT(2), iao + 0x154);
+			wmb();
+			writel(BIT(4), iao + 0x2ac);
+			wmb();
+			dev_info(&pdev->dev, "dpmaif_hw_reset done (prot_wait=%u prot1=0x%08x)\n",
+				 cnt, readl(iao + 0x250));
+			iounmap(iao);
+		}
+		if (dp_misc) {
+			/* Clear UL/DL intr status & unmask IP_BUSY */
+			writel(0xffffffffU, dp_misc + 0x00);
+			writel(0xffffffffU, dp_misc + 0x20);
+			writel(0xffffffffU, dp_misc + 0x40);
+			writel(0x00000000U, dp_misc + 0x44);
+			wmb();
+			dev_info(&pdev->dev, "dpmaif_pd_misc cleared (+00=0x%08x +20=0x%08x)\n",
+				 readl(dp_misc + 0x00), readl(dp_misc + 0x20));
+			iounmap(dp_misc);
+		}
+	}
+
+	if (md_req_wdt_irq && priv->irq_wdt > 0) {
+		ret = devm_request_irq(&pdev->dev, priv->irq_wdt, mtk_eccci_wdt_irq,
+				       IRQF_TRIGGER_FALLING, "mtk-eccci-mdwdt", priv);
+		if (ret)
+			dev_warn(&pdev->dev, "request_irq(mdwdt=%d) failed: %d\n",
+				 priv->irq_wdt, ret);
+		else
+			priv->wdt_irq_requested = true;
+	}
+
 	if (priv->irq_ap > 0) {
 		priv->ap_ccif_base = ioremap(MT6785_AP_CCIF0_BASE, MT6785_AP_CCIF0_SIZE);
 		if (!priv->ap_ccif_base)
@@ -794,6 +936,10 @@ err_pwr:
 
 static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device *pdev)
 {
+	if (priv->wdt_irq_requested) {
+		disable_irq(priv->irq_wdt);
+		priv->wdt_irq_requested = false;
+	}
 	if (priv->irq_requested) {
 		disable_irq(priv->irq_ap);
 		priv->irq_requested = false;
@@ -840,6 +986,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 	mutex_init(&priv->lock);
 	INIT_WORK(&priv->hs1_work, mtk_eccci_hs1_work);
 	atomic_set(&priv->ccif0_irq_count, 0);
+	atomic_set(&priv->wdt_irq_count, 0);
 	platform_set_drvdata(pdev, priv);
 
 	eccci_discover_reserved_mem(priv);
@@ -853,6 +1000,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		priv->clk_md = devm_clk_get_optional(&pdev->dev, "infra-ccif-md");
 		priv->clk_dpmaif = devm_clk_get_optional(&pdev->dev, "infra-dpmaif");
 		priv->irq_ap = platform_get_irq_byname_optional(pdev, "ap_ccif0");
+		priv->irq_wdt = platform_get_irq_byname_optional(pdev, "mdwdt");
 
 		if (!IS_ERR_OR_NULL(priv->clk_ap) && !IS_ERR_OR_NULL(priv->clk_md))
 			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", priv->irq_ap);
@@ -916,6 +1064,8 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("md_ccif0_ro", 0444, priv->dbg_dir, priv, &eccci_md_ccif0_ro_fops);
 		debugfs_create_file("md_stats_ro", 0444, priv->dbg_dir, priv, &eccci_md_stats_ro_fops);
 		debugfs_create_file("md_boot_ro", 0444, priv->dbg_dir, priv, &eccci_md_boot_ro_fops);
+		debugfs_create_file("md_diag_ro", 0444, priv->dbg_dir, priv, &eccci_md_diag_ro_fops);
+		debugfs_create_file("dpmaif_ro", 0444, priv->dbg_dir, priv, &eccci_dpmaif_ro_fops);
 		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
 		debugfs_create_file("ccif0_sram", 0444, priv->dbg_dir, priv, &eccci_ccif0_sram_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);

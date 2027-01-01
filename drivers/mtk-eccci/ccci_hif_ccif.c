@@ -222,3 +222,139 @@ int eccci_dump_md_boot_ro(struct seq_file *m, bool allow_ioremap)
 		   res.a0, res.a1, res.a2, res.a3);
 	return 0;
 }
+
+int eccci_dump_md_diag_ro(struct seq_file *m, bool allow_ioremap)
+{
+	void __iomem *p;
+
+	if (!allow_ioremap) {
+		seq_puts(m, "status: skipped (pass map_ccif_ro=1)\n");
+		return 0;
+	}
+
+	/* 1. APMIXEDSYS (0x1000c000): AP_PLL_CON0..CON8 (bit 7 of +0x20 = MDPLLGP26M!) */
+	p = ioremap(0x1000c000UL, 0x40);
+	if (p) {
+		seq_printf(m, "APMIXED +00=0x%08x +04=0x%08x +08=0x%08x +0c=0x%08x\n",
+			   readl(p + 0x00), readl(p + 0x04),
+			   readl(p + 0x08), readl(p + 0x0c));
+		seq_printf(m, "APMIXED +10=0x%08x +18=0x%08x +20(CON8/MDPLL_b7)=0x%08x\n",
+			   readl(p + 0x10), readl(p + 0x18), readl(p + 0x20));
+		iounmap(p);
+	}
+
+	/* 2. TOPCKGEN (0x10000000): CLK_MODE + CLK_CFG_12 (top_dpmaif) */
+	p = ioremap(0x10000000UL, 0x100);
+	if (p) {
+		seq_printf(m, "TOPCKGEN +00(MODE)=0x%08x +e0(CFG12/DPMAIF)=0x%08x\n",
+			   readl(p + 0x00), readl(p + 0xe0));
+		iounmap(p);
+	}
+
+	/* 3. INFRA_AO (0x10001000): resets, bus-prot, DPMAIF_CTRL, PCCIF4, SRCCLKENA */
+	p = ioremap(MT6785_INFRA_AO_BASE, 0x1000);
+	if (p) {
+		seq_printf(m, "INFRA_AO RST_AO(+140)=0x%08x RST_PD(+150)=0x%08x\n",
+			   readl(p + 0x140), readl(p + 0x150));
+		seq_printf(m, "INFRA_AO PROT0(+220)=0x%08x STA0(+224)=0x%08x STA1(+228)=0x%08x\n",
+			   readl(p + 0x220), readl(p + 0x224), readl(p + 0x228));
+		seq_printf(m, "INFRA_AO PROT1(+250)=0x%08x STA0_1(+254)=0x%08x STA1_1(+258)=0x%08x\n",
+			   readl(p + 0x250), readl(p + 0x254), readl(p + 0x258));
+		seq_printf(m, "INFRA_AO PROT2(+710)=0x%08x STA1_2(+724)=0x%08x\n",
+			   readl(p + 0x710), readl(p + 0x724));
+		seq_printf(m, "INFRA_AO PCCIF4(+22c)=0x%08x DPMAIF_CTRL(+c00)=0x%08x SRCCLKENA(+f0c)=0x%08x\n",
+			   readl(p + 0x22c), readl(p + 0xc00), readl(p + 0xf0c));
+		seq_printf(m, "INFRA_AO CG_STA: +90=0x%08x +94=0x%08x +ac=0x%08x +c8=0x%08x\n",
+			   readl(p + 0x90), readl(p + 0x94),
+			   readl(p + 0xac), readl(p + 0xc8));
+		iounmap(p);
+	}
+
+	/* 4. SPM (0x10006000): MD1 MTCMOS state */
+	p = ioremap(0x10006000UL, 0x400);
+	if (p) {
+		seq_printf(m, "SPM +000=0x%08x +160(STA)=0x%08x +164(STA2)=0x%08x +318(MD1)=0x%08x +3b0(ISO)=0x%08x\n",
+			   readl(p + 0x000), readl(p + 0x160), readl(p + 0x164),
+			   readl(p + 0x318), readl(p + 0x3b0));
+		iounmap(p);
+	}
+
+	/* 5. SECURITY_AO (0x1001a000): BROM PASS flags */
+	p = ioremap(0x1001a000UL, 0x900);
+	if (p) {
+		seq_printf(m, "SEC_AO BROM_PASS +824..+830: 0x%08x 0x%08x 0x%08x 0x%08x\n",
+			   readl(p + 0x824), readl(p + 0x828),
+			   readl(p + 0x82c), readl(p + 0x830));
+		iounmap(p);
+	}
+
+	/* 6. AP_CCIF0 IRQ masks (+0x20/+0x24) */
+	p = ioremap(MT6785_AP_CCIF0_BASE, 0x40);
+	if (p) {
+		seq_printf(m, "AP_CCIF0 CON=0x%08x BUSY=0x%08x RCH=0x%08x MASK0(+20)=0x%08x MASK1(+24)=0x%08x\n",
+			   readl(p + 0x00), readl(p + 0x04), readl(p + 0x10),
+			   readl(p + 0x20), readl(p + 0x24));
+		iounmap(p);
+	}
+
+	/* 7. Decode mblock-18 tag[12] md1_bank4_cache_layout + tag[18] md_mpu_inf */
+	{
+		void *tag = memremap(0x00bff60000ULL, 0x10000, MEMREMAP_WB);
+
+		if (tag) {
+			uint8_t *b = (uint8_t *)tag;
+			uint32_t i;
+
+			seq_puts(m, "md1_bank4_cache_layout (5 x 24B @ +0x68c):\n");
+			for (i = 0; i < 5; i++) {
+				uint64_t ap = 0;
+				uint32_t md = 0, sz = 0, id = 0, fl = 0;
+				uint8_t *e = b + 0x68c + i * 24;
+
+				memcpy(&ap, e + 0, 8);
+				memcpy(&md, e + 8, 4);
+				memcpy(&sz, e + 12, 4);
+				memcpy(&id, e + 16, 4);
+				memcpy(&fl, e + 20, 4);
+				seq_printf(m, "  c[%u]: ap=0x%08llx md_off=0x%08x sz=0x%08x id=%u fl=0x%x\n",
+					   i, (unsigned long long)ap, md, sz, id, fl);
+			}
+			seq_puts(m, "md_mpu_inf (12 x 24B @ +0x924):\n");
+			for (i = 0; i < 12; i++) {
+				uint32_t w[6];
+
+				memcpy(w, b + 0x924 + i * 24, sizeof(w));
+				seq_printf(m, "  mpu[%02u]: start=0x%08x end=0x%08x reg=%u attr=0x%08x 0x%08x 0x%08x\n",
+					   i, w[0], w[1], w[2], w[3], w[4], w[5]);
+			}
+			memunmap(tag);
+		}
+	}
+	return 0;
+}
+
+int eccci_dump_dpmaif_ro(struct seq_file *m, bool allow_ioremap)
+{
+	void __iomem *p;
+
+	if (!allow_ioremap) {
+		seq_puts(m, "status: skipped (pass map_ccif_ro=1)\n");
+		return 0;
+	}
+
+	p = ioremap(MT6785_DPMAIF_AO_UL_BASE, 0x100);
+	if (p) {
+		seq_printf(m, "DPMAIF_AO_UL(0x10014000): +00=0x%08x +04=0x%08x +08=0x%08x +0c=0x%08x\n",
+			   readl(p + 0x00), readl(p + 0x04),
+			   readl(p + 0x08), readl(p + 0x0c));
+		iounmap(p);
+	}
+	p = ioremap(MT6785_DPMAIF_PD_MISC_BASE, 0x100);
+	if (p) {
+		seq_printf(m, "DPMAIF_PD_MISC(0x1022d400): +00=0x%08x +04=0x%08x +08=0x%08x +0c=0x%08x\n",
+			   readl(p + 0x00), readl(p + 0x04),
+			   readl(p + 0x08), readl(p + 0x0c));
+		iounmap(p);
+	}
+	return 0;
+}

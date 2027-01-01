@@ -176,9 +176,9 @@ static uint32_t md_view_nc = 0x40000000U;
 module_param(md_view_nc, uint, 0444);
 MODULE_PARM_DESC(md_view_nc, "MD-view base for bank4 non-cacheable SMEM (default: 0x40000000)");
 
-static uint32_t md_view_c = 0x48000000U;
+static uint32_t md_view_c = 0x4c000000U;
 module_param(md_view_c, uint, 0444);
-MODULE_PARM_DESC(md_view_c, "MD-view base for bank4 cacheable SMEM (default: 0x48000000)");
+MODULE_PARM_DESC(md_view_c, "MD-view base for bank4 cacheable SMEM (default: 0x4c000000)");
 
 int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 {
@@ -336,6 +336,20 @@ struct ccci_rt_boot_info {
 #define CCCI_SMEM_SIZE_RUNTIME_MD	0x800U
 #define MT6785_MD_VIEW_OFFSET		0x40000000ULL
 
+struct ccci_ap_query_md_v2 {
+	uint32_t head_pattern;
+	uint8_t  feature_set[CCCI_FEATURE_COUNT];
+	uint32_t share_memory_support;
+	uint32_t ap_runtime_data_addr;
+	uint32_t ap_runtime_data_size;
+	uint32_t md_runtime_data_addr;
+	uint32_t md_runtime_data_size;
+	uint32_t set_md_mpu_start_addr;
+	uint32_t set_md_mpu_total_size;
+	uint32_t tail_pattern;
+	uint8_t  reserved[120];
+} __attribute__((packed));
+
 struct ccci_ap_query_md_v2_1 {
 	uint32_t head_pattern;
 	uint8_t  feature_set[CCCI_FEATURE_COUNT];
@@ -414,6 +428,14 @@ MODULE_PARM_DESC(md_ccif_exact_size, "Report exact used ringbuf size (0xb4280/0x
 static bool md_full_rt;
 module_param(md_full_rt, bool, 0444);
 MODULE_PARM_DESC(md_full_rt, "Populate MISC_INFO_*, AP_CCMNI_MTU, CCCI_FAST_HEADER, MD_IMAGE_START_MEMORY");
+
+static bool md_share_mem_v2;
+module_param(md_share_mem_v2, bool, 0444);
+MODULE_PARM_DESC(md_share_mem_v2, "Send ap_query_md_feature v2 (INTERNAL_MODEM, no MULTI_MD_MPU)");
+
+static bool md_no_exp_feat;
+module_param(md_no_exp_feat, bool, 0444);
+MODULE_PARM_DESC(md_no_exp_feat, "Mark CCISM_SHARE_MEMORY_EXP (i=28) as NOT_SUPPORT");
 
 static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t tx_size)
 {
@@ -564,7 +586,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2 || i == 28 ||
+		} else if (i == 1 || i == 2 || (!md_no_exp_feat && i == 28) ||
 			   (!md_minimal_rt && (i == 17 || i == 18 || i == 26))) {
 			/*
 			 * Exact MD_RUNTIME_FEATURE_ID indices (ccci_modem.h):
@@ -662,7 +684,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &val, sizeof(val));
 			p += sizeof(val);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(val));
-		} else if (i == 27) {
+		} else if (!md_share_mem_v2 && i == 27) {
 			/* MULTI_MD_MPU = MUST_SUPPORT (0-byte payload) */
 			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
 			rh.data_len = 0;
@@ -685,7 +707,52 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	else
 		memunmap(rt_virt);
 
-	/* 2. Build exact ap_query_md_feature_v2_1 packet in H2D_SRAM */
+	/* 2. Build exact ap_query_md_feature v2 or v2_1 packet in H2D_SRAM */
+	if (md_share_mem_v2) {
+		struct ccci_ap_query_md_v2 q2;
+		uint8_t pkt2[16 + sizeof(q2)];
+
+		memset(&q2, 0, sizeof(q2));
+		q2.head_pattern = AP_FEATURE_QUERY_PATTERN;
+		q2.feature_set[1] = (uint8_t)(1U << 4);
+		q2.share_memory_support = 1U; /* INTERNAL_MODEM */
+		q2.ap_runtime_data_addr = md_nc_base + SMEM_OFF_RUNTIME_DATA;
+		q2.ap_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_AP;
+		q2.md_runtime_data_addr = q2.ap_runtime_data_addr + CCCI_SMEM_SIZE_RUNTIME_AP;
+		q2.md_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_MD;
+		q2.set_md_mpu_start_addr = md_view_nc;
+		q2.set_md_mpu_total_size = (uint32_t)nc_size;
+		q2.tail_pattern = AP_FEATURE_QUERY_PATTERN;
+
+		pkt_len = (uint32_t)sizeof(pkt2);
+		hdr[0] = 0x00000000U;
+		hdr[1] = pkt_len;
+		hdr[2] = 0x00000001U;
+		hdr[3] = 0x5555ffffU;
+		memcpy(pkt2, hdr, sizeof(hdr));
+		memcpy(pkt2 + sizeof(hdr), &q2, sizeof(q2));
+
+		busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
+		if (busy & (1U << MT6785_H2D_SRAM))
+			return -EBUSY;
+
+		for (i = 0; i < pkt_len; i += 4) {
+			uint32_t w = 0;
+
+			memcpy(&w, &pkt2[i], 4);
+			writel(w, priv->ap_ccif_base + APCCIF_CHDATA + 0xF0U + i);
+		}
+		wmb();
+		writel(1U << MT6785_H2D_SRAM, priv->ap_ccif_base + APCCIF_BUSY);
+		writel(MT6785_H2D_SRAM,       priv->ap_ccif_base + APCCIF_TCHNUM);
+
+		dev_info(priv->dev,
+			 "sent Stage-44 ap_query_md_v2 (%u B @ CHDATA+0xf0, rt=%u B @ MD 0x%08x, nc=0x%08x q=%u empty=%d min=%d no_exp=%d)\n",
+			 pkt_len, rt_len, q2.ap_runtime_data_addr, md_view_nc,
+			 md_ccif_q_num, md_emit_empty_q, md_minimal_rt, md_no_exp_feat);
+		return 0;
+	}
+
 	memset(&q, 0, sizeof(q));
 	q.head_pattern = AP_FEATURE_QUERY_PATTERN;
 	q.feature_set[1] = (uint8_t)(1U << 4); /* support_mask=0, version=1 */
