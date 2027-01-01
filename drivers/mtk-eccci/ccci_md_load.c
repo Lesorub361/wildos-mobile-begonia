@@ -344,6 +344,10 @@ static bool md_ccif_exact_size = true;
 module_param(md_ccif_exact_size, bool, 0444);
 MODULE_PARM_DESC(md_ccif_exact_size, "Report exact used ringbuf size (0xb4280/0x1e280) to MD1");
 
+static bool md_full_rt;
+module_param(md_full_rt, bool, 0444);
+MODULE_PARM_DESC(md_full_rt, "Populate MISC_INFO_*, AP_CCMNI_MTU, CCCI_FAST_HEADER, MD_IMAGE_START_MEMORY");
+
 static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t tx_size)
 {
 	uint32_t buflen = CCCI_RBF_CTL_LEN + rx_size + tx_size;
@@ -514,6 +518,50 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &me, sizeof(me));
 			p += sizeof(me);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(me));
+		} else if (md_full_rt && (i == 5 || i == 7 || i == 8 || i == 9 ||
+					  i == 10 || i == 11 || i == 12 || i == 19)) {
+			/* MISC_INFO_* matching MT6785 ccci_modem.c */
+			struct ccci_rt_misc_element me;
+
+			memset(&me, 0, sizeof(me));
+			if (i == 7) /* MISC_INFO_RANDOM_SEED_NUM */
+				me.feature[0] = 0x12345678U;
+			else if (i == 11) /* MISC_INFO_CLIB_TIME */
+				me.feature[0] = 1798824000U; /* 2027-01-01 */
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = sizeof(me);
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			memcpy(p, &me, sizeof(me));
+			p += sizeof(me);
+			rt_len += (uint32_t)(sizeof(rh) + sizeof(me));
+		} else if (md_full_rt && i == 13) {
+			/* MD_IMAGE_START_MEMORY (mblock-19 @ 0xac000000, 256M) */
+			const struct eccci_mem_region *md_mem = &priv->mem[1];
+			struct ccci_rt_share_memory sm;
+
+			sm.addr = (uint32_t)(md_mem->found_in_dt ?
+					     md_mem->actual_base : md_mem->expected_base);
+			sm.size = (uint32_t)(md_mem->found_in_dt ?
+					     md_mem->actual_size : md_mem->expected_size);
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = sizeof(sm);
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			memcpy(p, &sm, sizeof(sm));
+			p += sizeof(sm);
+			rt_len += (uint32_t)(sizeof(rh) + sizeof(sm));
+		} else if (md_full_rt && (i == 20 || i == 22)) {
+			/* AP_CCMNI_MTU (20) = 1500, CCCI_FAST_HEADER (22) = 1 */
+			uint32_t val = (i == 20) ? 1500U : 1U;
+
+			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
+			rh.data_len = sizeof(val);
+			memcpy(p, &rh, sizeof(rh));
+			p += sizeof(rh);
+			memcpy(p, &val, sizeof(val));
+			p += sizeof(val);
+			rt_len += (uint32_t)(sizeof(rh) + sizeof(val));
 		} else if (i == 27) {
 			/* MULTI_MD_MPU = MUST_SUPPORT (0-byte payload) */
 			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
