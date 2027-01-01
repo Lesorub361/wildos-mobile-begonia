@@ -592,11 +592,14 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 
 			iounmap(bvec);
 			if (bv != 0) {
+				uint32_t sb = 0, sa = 0;
+
 				dev_info(&pdev->dev,
 					 "MD_BOOT_VECTOR_EN=0x%x (warm LK state): cold-cycling MD1 PD\n",
 					 bv);
+				eccci_set_md_srcclkena(false, &sb, &sa);
 				pm_runtime_put_sync(&pdev->dev);
-				msleep(50);
+				msleep(100);
 				ret = pm_runtime_resume_and_get(&pdev->dev);
 				if (ret < 0) {
 					dev_err(&pdev->dev, "cold-cycle resume failed: %d\n", ret);

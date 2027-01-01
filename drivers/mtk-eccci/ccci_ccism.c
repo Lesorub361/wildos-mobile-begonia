@@ -16,6 +16,7 @@
 #include <linux/kfifo.h>
 #include <linux/miscdevice.h>
 #include <linux/mm.h>
+#include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/poll.h>
@@ -185,6 +186,10 @@ static const uint32_t mt6785_tx_q[CCISM_QUEUE_NUM] = {
 	20 * 1024, 20 * 1024, 64 * 1024, 0,
 	8 * 1024, 0, 0, 0, 0, 0, 0, 0
 };
+
+static char *md_product_name = "begonia";
+module_param(md_product_name, charp, 0644);
+MODULE_PARM_DESC(md_product_name, "Value returned for RPC QUERY_AP_SYS_PROP ro.product.name (default: begonia)");
 
 /* Little-endian helpers (portable across Linux 6.8..7.4 without unaligned header churn) */
 static inline uint32_t rd_le32(const void *p, size_t off)
@@ -861,13 +866,25 @@ static void ccism_handle_rpc_pkt(struct eccci_ccism *c, const uint8_t *pkt, size
 		break;
 	}
 	case RPC_OP_QUERY_AP_SYS_PROP: {
-		/* Return status 0 + empty NUL-terminated string (and log exact requested key) */
-		wr_le32(words[0], 0, 0);
+		/*
+		 * ccci_rpcd IPC_RPC_QUERY_AP_SYS_PROPERTY returns:
+		 *   arg0 = (int)strlen(val) (>= 1 on success; MD checks ret < 1 -> ASSERT!)
+		 *   arg1 = NUL-terminated property value string (<= PROPERTY_VALUE_MAX=92)
+		 */
+		const char *val = "";
+		uint32_t vlen = 0;
+
+		if (strcmp(name_dbg, "ro.product.name") == 0 && md_product_name)
+			val = md_product_name;
+		vlen = (uint32_t)min_t(size_t, strlen(val), 91U);
+		memcpy(extra, val, vlen);
+		extra[vlen] = '\0';
+		wr_le32(words[0], 0, vlen);
 		out_args[0] = (struct rpc_arg_ref){ 4, words[0] };
-		out_args[1] = (struct rpc_arg_ref){ 1, extra };
+		out_args[1] = (struct rpc_arg_ref){ vlen + 1U, extra };
 		out_n = 2;
-		dev_info(priv->dev, "RPC[0x%04x] QUERY_AP_SYS_PROP '%s' (para=%u len0=%u) -> empty\n",
-			 op_id, name_dbg, para_num, para_num ? args[0].len : 0U);
+		dev_info(priv->dev, "RPC[0x%04x] QUERY_AP_SYS_PROP '%s' -> '%s' (ret=%u)\n",
+			 op_id, name_dbg, (const char *)extra, vlen);
 		break;
 	}
 	case RPC_OP_TRNG: {
