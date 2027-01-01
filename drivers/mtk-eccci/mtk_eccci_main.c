@@ -382,6 +382,12 @@ static int eccci_md_load_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_md_load_ro);
 
+static int eccci_ccism_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_ccism_dump_ro(m, m->private);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_ccism_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -453,206 +459,13 @@ ATTRIBUTE_GROUPS(eccci);
 static void mtk_eccci_hs1_work(struct work_struct *work)
 {
 	struct eccci_priv *priv = container_of(work, struct eccci_priv, hs1_work);
-	uint32_t rch;
 
 	if (priv->hs1_reply_sent)
 		return;
 	priv->hs1_reply_sent = true;
 	(void)eccci_send_hs1_runtime_data(priv);
-
-	if (!priv->ap_ccif_base)
-		return;
-
-	/*
-	 * Stage-43 high-speed oscilloscope: sample MD1_BOOT_STATS, APCCIF_RCHNUM,
-	 * and MD1_BOOT_STATS_SELECT every 10ms for the first 300ms (catching the
-	 * exact +120ms event!), then every 250ms up to 10s.
-	 */
-	{
-		void __iomem *md_stats = ioremap(MT6785_MD1_CFG_BASE, 0x1000);
-		const struct eccci_mem_region *nc = &priv->mem[2];
-		uint64_t nc_base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-		void *q0_va = memremap(nc_base + 0x28000ULL, 0x1000U, MEMREMAP_WB);
-		uint32_t step, last_st = 0xffffffffU, last_rch = 0xffffffffU;
-
-		rch = 0;
-		for (step = 1; step <= 30; step++) {
-			uint32_t st, sel1 = 0, q0_rxw = 0;
-
-			msleep(10);
-			st = md_stats ? readl(md_stats + 0x00) : 0;
-			if (md_stats) {
-				writel(1U, md_stats + 0x400);
-				wmb();
-				sel1 = readl(md_stats + 0x00);
-				writel(0U, md_stats + 0x400);
-				wmb();
-			}
-			if (q0_va) {
-#ifdef CONFIG_ARM64
-				asm volatile("dc civac, %0" :: "r"(q0_va) : "memory");
-				asm volatile("dsb sy" ::: "memory");
-#endif
-				memcpy(&q0_rxw, (uint8_t *)q0_va + 12, 4);
-			}
-			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-			if (st != last_st || rch != last_rch || q0_rxw != 0 || step <= 20) {
-				dev_info(priv->dev,
-					 "osc +%3ums st0=0x%08x st1=0x%08x rch=0x%08x irqc=%d wdtc=%d q0w=%u\n",
-					 step * 10, st, sel1, rch,
-					 atomic_read(&priv->ccif0_irq_count),
-					 atomic_read(&priv->wdt_irq_count), q0_rxw);
-				last_st = st;
-				last_rch = rch;
-			}
-			if (rch & (1U << MT6785_D2H_EXCEPTION_INIT))
-				break;
-		}
-		if (q0_va)
-			memunmap(q0_va);
-		for (step = 2; !(rch & (1U << MT6785_D2H_EXCEPTION_INIT)) && step <= 40; step++) {
-			uint32_t st;
-
-			msleep(250);
-			st = md_stats ? readl(md_stats + 0x00) : 0;
-			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-			if (st != last_st || step == 4 || step == 8 || step == 12) {
-				dev_info(priv->dev, "post-HS1 +%ums stats=0x%08x rchnum=0x%08x\n",
-					 step * 250, st, rch);
-				last_st = st;
-			}
-			if (rch) {
-				dev_info(priv->dev, "post-HS1 +%ums APCCIF_RCHNUM=0x%08x\n",
-					 step * 250, rch);
-				break;
-			}
-		}
-		if (md_stats)
-			iounmap(md_stats);
-		if (!rch)
-			dev_info(priv->dev, "post-HS1 +10000ms APCCIF_RCHNUM=0x00000000 (irq_cnt=%d last_rch=0x%08x)\n",
-				 atomic_read(&priv->ccif0_irq_count), priv->last_rchnum);
-
-		/* Inspect CCISM_MCU Q0..Q8 ringbuf pointers (rx_r/rx_w/rx_len) */
-		{
-			static const uint32_t rq[9] = {
-				80*1024, 80*1024, 40*1024, 80*1024,
-				20*1024, 20*1024, 64*1024, 0, 8*1024
-			};
-			static const uint32_t tq[9] = {
-				128*1024, 40*1024, 8*1024, 40*1024,
-				20*1024, 20*1024, 64*1024, 0, 8*1024
-			};
-			const struct eccci_mem_region *nc = &priv->mem[2];
-			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base + 0x28000ULL, 0xb4400U, MEMREMAP_WB);
-
-			if (v) {
-				uint8_t *b = (uint8_t *)v;
-				uint32_t qi, off = 0;
-
-#ifdef CONFIG_ARM64
-				{
-					uint32_t c;
-
-					for (c = 0; c < 0xb4400U; c += 64)
-						asm volatile("dc civac, %0" :: "r"(b + c) : "memory");
-					asm volatile("dsb sy" ::: "memory");
-				}
-#endif
-				for (qi = 0; qi < 9; qi++) {
-					uint32_t ctl[6];
-
-					memcpy(ctl, b + off + 8, sizeof(ctl));
-					if (ctl[1] != 0 || ctl[0] != 0 || qi == 0 || qi == 4 || qi == 5) {
-						dev_info(priv->dev,
-							 "CCISM Q%u: rx_r=%u rx_w=%u rx_len=%u tx_r=%u tx_w=%u tx_len=%u\n",
-							 qi, ctl[0], ctl[1], ctl[2], ctl[3], ctl[4], ctl[5]);
-						if (ctl[1] > 0 && ctl[2] >= 64)
-							dev_info(priv->dev, "  Q%u rx[0..63]: %*ph\n",
-								 qi, 64, b + off + 32);
-					}
-					off += 40U + rq[qi] + tq[qi];
-				}
-				memunmap(v);
-			}
-		}
-	}
-
-	if (md_ex_ack && (rch & (1U << MT6785_D2H_EXCEPTION_INIT))) {
-		uint32_t busy;
-
-		writel(rch, priv->ap_ccif_base + APCCIF_ACK);
-		busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
-		if (!(busy & (1U << MT6785_H2D_EXCEPTION_ACK))) {
-			writel(1U << MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_BUSY);
-			writel(MT6785_H2D_EXCEPTION_ACK, priv->ap_ccif_base + APCCIF_TCHNUM);
-			dev_info(priv->dev, "post-HS1 sent H2D_EXCEPTION_ACK (ch=%u)\n",
-				 MT6785_H2D_EXCEPTION_ACK);
-		}
-		msleep(50);
-		rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-		dev_info(priv->dev, "post-EX_ACK +50ms APCCIF_RCHNUM=0x%08x\n", rch);
-
-		/* Stage 19: complete HIF_EX_CLEARQ_ACK (ch=17) if bit 18 set */
-		if (rch & (1U << MT6785_D2H_EXCEPTION_CLEARQ_DONE)) {
-			writel(rch, priv->ap_ccif_base + APCCIF_ACK);
-			busy = readl(priv->ap_ccif_base + APCCIF_BUSY);
-			if (!(busy & (1U << MT6785_H2D_EXCEPTION_CLEARQ_ACK))) {
-				writel(1U << MT6785_H2D_EXCEPTION_CLEARQ_ACK,
-				       priv->ap_ccif_base + APCCIF_BUSY);
-				writel(MT6785_H2D_EXCEPTION_CLEARQ_ACK,
-				       priv->ap_ccif_base + APCCIF_TCHNUM);
-				dev_info(priv->dev, "sent H2D_EXCEPTION_CLEARQ_ACK (ch=%u)\n",
-					 MT6785_H2D_EXCEPTION_CLEARQ_ACK);
-			}
-			msleep(100);
-			rch = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-			dev_info(priv->dev, "post-CLEARQ_ACK +100ms APCCIF_RCHNUM=0x%08x\n", rch);
-			if (rch)
-				writel(rch, priv->ap_ccif_base + APCCIF_ACK);
-		}
-
-		/* Stage 27: dump MDSS_DBG ex_overview_t (0x8e000800) + ASCII scan 0x0800..0x4000 */
-		{
-			const struct eccci_mem_region *nc = &priv->mem[2];
-			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base, 0x4000, MEMREMAP_WB);
-
-			if (v) {
-				uint8_t *b = (uint8_t *)v;
-				uint32_t off, k, found = 0;
-
-#ifdef CONFIG_ARM64
-				for (off = 0; off < 0x4000; off += 64)
-					asm volatile("dc civac, %0" :: "r"(b + off) : "memory");
-				asm volatile("dsb sy" ::: "memory");
-#endif
-				for (off = 0x0800; off < 0x0900; off += 16)
-					dev_info(priv->dev, "mdss+%03x: %*ph\n", off - 0x0800, 16, b + off);
-
-				/* Also emit any >=8-char printable ASCII runs in 0x0800..0x4000 */
-				for (off = 0x0800; off < 0x3fc0 && found < 8; off++) {
-					uint32_t run = 0;
-
-					while (off + run < 0x4000 && run < 64 &&
-					       b[off + run] >= 0x20 && b[off + run] <= 0x7e)
-						run++;
-					if (run >= 8) {
-						char str[65];
-
-						for (k = 0; k < run; k++)
-							str[k] = (char)b[off + k];
-						str[run] = '\0';
-						dev_info(priv->dev, "mdss_str+%04x: %s\n", off, str);
-						found++;
-						off += run;
-					}
-				}
-				memunmap(v);
-			}
-		}
-	}
+	/* Kick CCISM worker in case Q0/Q1/Q4/Q5 traffic arrives right away */
+	eccci_ccism_on_irq(priv, 0x003fU);
 }
 
 static irqreturn_t mtk_eccci_wdt_irq(int irq, void *data)
@@ -707,6 +520,10 @@ static irqreturn_t mtk_eccci_ccif0_irq(int irq, void *data)
 
 	/* Deassert level-triggered IRQ 295 cleanly */
 	writel(rchnum, priv->ap_ccif_base + APCCIF_ACK);
+
+	/* Dispatch CCISM ring queues (Q0..Q14) to ordered workqueue */
+	if (rchnum & 0x7FFFU)
+		eccci_ccism_on_irq(priv, rchnum & 0x7FFFU);
 
 	/* Optionally send H2D_EXCEPTION_ACK (ch=16) if D2H_EXCEPTION_INIT fired */
 	if (md_ex_ack && (rchnum & (1U << MT6785_D2H_EXCEPTION_INIT))) {
@@ -763,6 +580,31 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		dev_err(&pdev->dev, "pm_runtime_resume_and_get(md) failed: %d\n", ret);
 		return ret;
 	}
+	/*
+	 * Cold-boot MD1 cleanly if LK left MD_BOOT_VECTOR_EN=1 on fresh AP boot
+	 * (matching 4.14 md_start_platform() power-off -> power-on cycle).
+	 */
+	if (md_let_go) {
+		void __iomem *bvec = ioremap(MT6785_MD_BOOT_VECTOR_EN, 4);
+
+		if (bvec) {
+			uint32_t bv = readl(bvec);
+
+			iounmap(bvec);
+			if (bv != 0) {
+				dev_info(&pdev->dev,
+					 "MD_BOOT_VECTOR_EN=0x%x (warm LK state): cold-cycling MD1 PD\n",
+					 bv);
+				pm_runtime_put_sync(&pdev->dev);
+				msleep(50);
+				ret = pm_runtime_resume_and_get(&pdev->dev);
+				if (ret < 0) {
+					dev_err(&pdev->dev, "cold-cycle resume failed: %d\n", ret);
+					return ret;
+				}
+			}
+		}
+	}
 	priv->pwr_enabled = true;
 
 	if (!IS_ERR_OR_NULL(priv->clk_ap)) {
@@ -792,18 +634,26 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x1000);
 
 		if (iao) {
-			/* Write-1-to-clear clock gates matching MT6785 clk-mt6785.c */
+			/*
+			 * Write-1-to-clear clock gates matching MT6785 clk-mt6785.c.
+			 * CRITICAL: BIT(7) on +0x8c = CLK_INFRA_DVFSRC! Linux 7.4's
+			 * clk_disable_unused() gates it off, which hangs the entire
+			 * INFRA/AXI bus the instant MD1 accesses DVFSRC (0x10012000)
+			 * at +130 ms post-HS2! BIT(31) = CLK_INFRA_DRAMC_26M.
+			 */
 			writel(BIT(2), iao + 0x84); /* infra_pmic_md */
-			writel(BIT(12) | BIT(13) | BIT(14) | BIT(23) | BIT(26),
-			       iao + 0x8c); /* ccif1_ap/md, auxadc_md, ccif_ap/md */
+			writel(BIT(7) | BIT(12) | BIT(13) | BIT(14) |
+			       BIT(23) | BIT(26) | BIT(31),
+			       iao + 0x8c); /* dvfsrc, ccif1, auxadc_md, ccif0, dramc_26m */
 			writel(BIT(8), iao + 0xa8); /* infra_md_tmp_share */
-			writel(BIT(16) | BIT(17) | BIT(18) | BIT(19) | BIT(28) | BIT(29),
-			       iao + 0xc4); /* ccif2/3/4 ap/md */
+			writel(BIT(8) | BIT(16) | BIT(17) | BIT(18) | BIT(19) |
+			       BIT(28) | BIT(29),
+			       iao + 0xc4); /* md_msdc0, ccif2/3/4 ap/md */
 			/* Exact MT6785 ccci_set_clk_cg: set MD_PCCIF4_PWR_ON (INFRA_AO + 0x22C = 1) */
 			writel(1U, iao + 0x22c);
 			wmb();
 			dev_info(&pdev->dev,
-				 "ungated MD/CCIF1-4 clocks + PCCIF4_PWR_ON: sta=0x%08x 0x%08x 0x%08x 0x%08x pccif4=0x%08x\n",
+				 "ungated DVFSRC+MD/CCIF1-4 clocks + PCCIF4_PWR_ON: sta=0x%08x 0x%08x 0x%08x 0x%08x pccif4=0x%08x\n",
 				 readl(iao + 0x90), readl(iao + 0x94),
 				 readl(iao + 0xac), readl(iao + 0xc8), readl(iao + 0x22c));
 			iounmap(iao);
@@ -945,6 +795,12 @@ static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device
 		priv->irq_requested = false;
 	}
 	cancel_work_sync(&priv->hs1_work);
+	eccci_ccism_exit(priv);
+	if (priv->smem_va) {
+		eccci_smem_unmap_wc(priv->smem_va);
+		priv->smem_va = NULL;
+		priv->smem_size = 0;
+	}
 	if (priv->ap_ccif_base) {
 		iounmap(priv->ap_ccif_base);
 		priv->ap_ccif_base = NULL;
@@ -1020,6 +876,8 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 			if (!hw_ret) {
 				int lret = 0;
 
+				if (md_send_hs1)
+					(void)eccci_ccism_init(priv);
 				if (md_load_fw)
 					lret = eccci_load_md1_fw(priv, true);
 				if (!lret && md_let_go) {
@@ -1067,6 +925,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("md_diag_ro", 0444, priv->dbg_dir, priv, &eccci_md_diag_ro_fops);
 		debugfs_create_file("dpmaif_ro", 0444, priv->dbg_dir, priv, &eccci_dpmaif_ro_fops);
 		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
+		debugfs_create_file("ccism_ro", 0444, priv->dbg_dir, priv, &eccci_ccism_ro_fops);
 		debugfs_create_file("ccif0_sram", 0444, priv->dbg_dir, priv, &eccci_ccif0_sram_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}

@@ -148,6 +148,9 @@ struct eccci_priv {
 	bool                       hs1_reply_sent;
 	struct work_struct         hs1_work;
 	uint8_t                    sram_rx_buf[512];
+	void                      *smem_va;
+	uint32_t                   smem_size;
+	struct eccci_ccism        *ccism;
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };
@@ -168,6 +171,12 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load);
 int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot);
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv);
 int eccci_dump_md_load_ro(struct seq_file *m, struct eccci_priv *priv);
+void *eccci_smem_map_wc(uint64_t phys_base, uint32_t size);
+void eccci_smem_unmap_wc(void *va);
+int eccci_ccism_init(struct eccci_priv *priv);
+void eccci_ccism_exit(struct eccci_priv *priv);
+void eccci_ccism_on_irq(struct eccci_priv *priv, uint32_t rchnum);
+int eccci_ccism_dump_ro(struct seq_file *m, struct eccci_priv *priv);
 
 #endif /* __KERNEL__ */
 

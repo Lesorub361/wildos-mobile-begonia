@@ -524,33 +524,17 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	md_nc_base = md_view_nc;
 
 	/*
-	 * 1. Map mblock-20 (1 MiB) write-combined via vmap() so writes bypass
-	 * AP L1/L2/L3 cache even without `no-map;` in DT (matching omnipha's
-	 * MEMREMAP_WC semantics with zero memremap-on-ram warning).
+	 * 1. Map mblock-20 (1 MiB) write-combined persistently via eccci_smem_map_wc()
+	 * so both HS1 runtime-data setup and live CCISM ring buffers share the exact
+	 * same write-combined virtual mapping.
 	 */
-	{
-		unsigned long pfn = (unsigned long)(nc_base >> PAGE_SHIFT);
-		unsigned int nr_pages = SMEM_INIT_CLEAR_SIZE >> PAGE_SHIFT;
-		struct page **pages = kvmalloc_array(nr_pages, sizeof(*pages), GFP_KERNEL);
-		unsigned int pi;
-
-		rt_virt = NULL;
-		if (pages) {
-			for (pi = 0; pi < nr_pages; pi++)
-				pages[pi] = pfn_to_page(pfn + pi);
-			/* Clean & invalidate any pre-existing linear-map cache lines */
-			if (pfn_valid(pfn))
-				eccci_flush_dcache_range(phys_to_virt(nc_base),
-							 SMEM_INIT_CLEAR_SIZE);
-			rt_virt = vmap(pages, nr_pages, VM_MAP,
-				       pgprot_writecombine(PAGE_KERNEL));
-			kvfree(pages);
-		}
-		if (!rt_virt)
-			rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
-		if (!rt_virt)
+	if (!priv->smem_va) {
+		priv->smem_va = eccci_smem_map_wc(nc_base, SMEM_INIT_CLEAR_SIZE);
+		if (!priv->smem_va)
 			return -ENOMEM;
+		priv->smem_size = SMEM_INIT_CLEAR_SIZE;
 	}
+	rt_virt = priv->smem_va;
 
 	memset(rt_virt, 0, SMEM_INIT_CLEAR_SIZE);
 	/* Exact MT6785 md_cd_smem_sub_region_init(): DBM guard pattern 0x44444444 */
@@ -702,10 +686,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 		}
 	}
 	wmb();
-	if (is_vmalloc_addr(rt_virt))
-		vunmap(rt_virt);
-	else
-		memunmap(rt_virt);
+	/* Keep priv->smem_va persistently mapped for live CCISM Q0..Q15 traffic */
 
 	/* 2. Build exact ap_query_md_feature v2 or v2_1 packet in H2D_SRAM */
 	if (md_share_mem_v2) {
