@@ -92,7 +92,17 @@ def inject_ccci_nomap_regions(dts: str) -> str:
     m = re.search(r"reserved-memory\s*\{", dts)
     if not m:
         return dts
-    insert_at = m.end()
+    depth = 1
+    pos = m.end()
+    while pos < len(dts) and depth > 0:
+        if dts[pos] == "{":
+            depth += 1
+        elif dts[pos] == "}":
+            depth -= 1
+        pos += 1
+    if depth != 0:
+        raise RuntimeError("Unbalanced braces inside /reserved-memory node")
+    insert_at = pos - 1
     nomap_nodes = """
 \t\tccci-md-mem@ac000000 {
 \t\t\treg = <0x00 0xac000000 0x00 0x10000000>;
