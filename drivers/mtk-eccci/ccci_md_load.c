@@ -17,6 +17,7 @@
 #include <linux/fs.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/moduleparam.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 
@@ -327,6 +328,22 @@ struct ccci_hw_ringbuf_ctl {
 	uint32_t tx_length;
 } __attribute__((packed));
 
+static uint32_t md_ccif_q_num = 16;
+module_param(md_ccif_q_num, uint, 0444);
+MODULE_PARM_DESC(md_ccif_q_num, "Number of CCIF ringbuf queues to init (default: 16)");
+
+static bool md_emit_empty_q = true;
+module_param(md_emit_empty_q, bool, 0444);
+MODULE_PARM_DESC(md_emit_empty_q, "Emit 40B ctl frames for 0/0 queues (default: true)");
+
+static bool md_minimal_rt;
+module_param(md_minimal_rt, bool, 0444);
+MODULE_PARM_DESC(md_minimal_rt, "Only enable runtime features 0,1,2,27,28 (default: false)");
+
+static bool md_ccif_exact_size = true;
+module_param(md_ccif_exact_size, bool, 0444);
+MODULE_PARM_DESC(md_ccif_exact_size, "Report exact used ringbuf size (0xb4280/0x1e280) to MD1");
+
 static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t tx_size)
 {
 	uint32_t buflen = CCCI_RBF_CTL_LEN + rx_size + tx_size;
@@ -334,7 +351,10 @@ static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t 
 	uint32_t hdr = CCCI_RBF_HEADER;
 	uint32_t ftr = CCCI_RBF_FOOTER;
 
-	/* Always emit 40-byte ctl frame even for 0/0 queues (matches ccci_create_ringbuf) */
+	if (!md_emit_empty_q && rx_size == 0 && tx_size == 0)
+		return 0;
+
+	/* Emit 40-byte ctl frame even for 0/0 queues when md_emit_empty_q=1 */
 	memset(buf, 0, buflen);
 	memcpy(buf + 0, &hdr, 4);
 	memcpy(buf + 4, &hdr, 4);
@@ -349,7 +369,8 @@ static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t 
 
 #define CCCI_CCIF_QUEUE_NUM	16U /* MD_GENERATION >= 6295 (MT6785) */
 
-static void eccci_init_hw_ringbufs(uint8_t *smem_base)
+static void eccci_init_hw_ringbufs(uint8_t *smem_base, uint32_t *out_mcu_used,
+				   uint32_t *out_exp_used)
 {
 	static const uint32_t rx_q[CCCI_CCIF_QUEUE_NUM] = {
 		80 * 1024, 80 * 1024, 40 * 1024, 80 * 1024,
@@ -371,15 +392,20 @@ static void eccci_init_hw_ringbufs(uint8_t *smem_base)
 		0, 0, 8 * 1024, 0,
 		0, 0, 0, 0, 0, 0, 0, 0
 	};
+	uint32_t qn = (md_ccif_q_num > CCCI_CCIF_QUEUE_NUM) ? CCCI_CCIF_QUEUE_NUM : md_ccif_q_num;
 	uint32_t off, i;
 
 	off = SMEM_OFF_CCISM_MCU;
-	for (i = 0; i < CCCI_CCIF_QUEUE_NUM; i++)
+	for (i = 0; i < qn; i++)
 		off += eccci_init_one_ringbuf(smem_base + off, rx_q[i], tx_q[i]);
+	if (out_mcu_used)
+		*out_mcu_used = off - SMEM_OFF_CCISM_MCU;
 
 	off = SMEM_OFF_CCISM_MCU_EXP;
-	for (i = 0; i < CCCI_CCIF_QUEUE_NUM; i++)
+	for (i = 0; i < qn; i++)
 		off += eccci_init_one_ringbuf(smem_base + off, rx_exp[i], tx_exp[i]);
+	if (out_exp_used)
+		*out_exp_used = off - SMEM_OFF_CCISM_MCU_EXP;
 }
 
 int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
@@ -390,7 +416,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	uint32_t md_nc_base;
 	void *rt_virt;
 	uint8_t *p;
-	uint32_t i, rt_len = 0, busy, pkt_len;
+	uint32_t i, rt_len = 0, busy, pkt_len, mcu_used = 0, exp_used = 0;
 	struct ccci_ap_query_md_v2_1 q;
 	const uint8_t *md_feat = &priv->sram_rx_buf[0x14];
 	uint32_t hdr[4];
@@ -411,6 +437,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 		return -ENOMEM;
 
 	memset(rt_virt, 0, SMEM_INIT_CLEAR_SIZE);
+	eccci_init_hw_ringbufs((uint8_t *)rt_virt, &mcu_used, &exp_used);
 	p = (uint8_t *)rt_virt + SMEM_OFF_RUNTIME_DATA;
 
 	for (i = 0; i < CCCI_RT_FEATURE_COUNT; i++) {
@@ -433,17 +460,17 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &bi, sizeof(bi));
 			p += sizeof(bi);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(bi));
-		} else if (i == 1 || i == 2 || i == 17 || i == 18 ||
-			   i == 26 || i == 28) {
+		} else if (i == 1 || i == 2 || i == 28 ||
+			   (!md_minimal_rt && (i == 17 || i == 18 || i == 26))) {
 			/*
 			 * Exact MD_RUNTIME_FEATURE_ID indices (ccci_modem.h):
 			 *   1  = EXCEPTION_SHARE_MEMORY (0x00000, 64K)
-			 *   2  = CCIF_SHARE_MEMORY      (0x29000, 721K)
+			 *   2  = CCIF_SHARE_MEMORY      (0x29000, mcu_used / 721K)
 			 *   14 = CCISM_SHARE_MEMORY     (SCP: NOT_SUPPORT on mainline 7.4)
 			 *   17 = DT_NETD_SHARE_MEMORY   (0x19000, 8K)
 			 *   18 = DT_USB_SHARE_MEMORY    (0x1b000, 4K)
 			 *   26 = AUDIO_RAW_SHARE_MEMORY (0x1c000, 52K)
-			 *   28 = CCISM_SHARE_MEMORY_EXP (0xdd400, 121K)
+			 *   28 = CCISM_SHARE_MEMORY_EXP (0xdd400, exp_used / 121K)
 			 */
 			struct ccci_rt_share_memory sm;
 
@@ -452,7 +479,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 				sm.size = SMEM_SIZE_EX_DBG;
 			} else if (i == 2) {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU;
-				sm.size = SMEM_SIZE_CCISM_MCU;
+				sm.size = md_ccif_exact_size ? mcu_used : SMEM_SIZE_CCISM_MCU;
 			} else if (i == 17) {
 				sm.addr = md_nc_base + SMEM_OFF_NETD;
 				sm.size = SMEM_SIZE_NETD;
@@ -464,7 +491,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 				sm.size = SMEM_SIZE_AUDIO;
 			} else {
 				sm.addr = md_nc_base + SMEM_OFF_CCISM_MCU_EXP;
-				sm.size = SMEM_SIZE_CCISM_MCU_EXP;
+				sm.size = md_ccif_exact_size ? exp_used : SMEM_SIZE_CCISM_MCU_EXP;
 			}
 			rh.support_info = (uint8_t)(CCCI_FEATURE_MUST_SUPPORT | (md_ver << 4));
 			rh.data_len = sizeof(sm);
@@ -473,7 +500,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			memcpy(p, &sm, sizeof(sm));
 			p += sizeof(sm);
 			rt_len += (uint32_t)(sizeof(rh) + sizeof(sm));
-		} else if (i == 15) {
+		} else if (!md_minimal_rt && i == 15) {
 			/* CCB_SHARE_MEMORY (ctrl @ 96K, 4K) */
 			struct ccci_rt_misc_element me;
 
@@ -504,7 +531,6 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
-	eccci_init_hw_ringbufs((uint8_t *)rt_virt);
 	eccci_flush_dcache_range(rt_virt, SMEM_INIT_CLEAR_SIZE);
 	wmb();
 	memunmap(rt_virt);
@@ -556,7 +582,8 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	writel(MT6785_H2D_SRAM,       priv->ap_ccif_base + APCCIF_TCHNUM);
 
 	dev_info(priv->dev,
-		 "sent Stage-15 ap_query_md_v2_1 (%u B @ CHDATA+0x%x, rt=%u B @ MD 0x%08x)\n",
-		 pkt_len, CCIF_UP_HEADER_OFFSET, rt_len, q.ap_runtime_data_addr);
+		 "sent Stage-30 ap_query_md_v2_1 (%u B @ CHDATA+0x%x, rt=%u B @ MD 0x%08x, q=%u empty=%d min=%d mcu=0x%x exp=0x%x)\n",
+		 pkt_len, CCIF_UP_HEADER_OFFSET, rt_len, q.ap_runtime_data_addr,
+		 md_ccif_q_num, md_emit_empty_q, md_minimal_rt, mcu_used, exp_used);
 	return 0;
 }
