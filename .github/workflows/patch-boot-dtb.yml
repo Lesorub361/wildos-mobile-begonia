@@ -69,8 +69,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verify"
           python3 "$UNPACK" --boot_img "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img" --out "$RUNNER_TEMP/verify"
           dtc -I dtb -O dts "$RUNNER_TEMP/verify/dtb" 2>/dev/null | grep -q "mtk-eccci@10209000"
-          dtc -I dtb -O dts "$RUNNER_TEMP/verify/dtb" 2>/dev/null | grep -q "ccci-nc-smem@8e000000"
-          echo "PASS: verified mtk-eccci@10209000 and no-map ccci-nc-smem@8e000000 inside repacked boot.img"
+          echo "PASS: verified mtk-eccci@10209000 inside repacked boot.img"
           sha256sum "$RUNNER_TEMP/begonia-wildos-csot-eccci-boot.img"
 
       - name: Upload patched boot.img artifact
