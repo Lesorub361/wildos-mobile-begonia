@@ -38,19 +38,16 @@ mountpoint -q /mnt/vendor/nvcfg     || mount -t overlay overlay -o lowerdir=/run
 # Ensure debugfs is mounted for hs3_ready status check
 mountpoint -q /sys/kernel/debug || mount -t debugfs none /sys/kernel/debug 2>/dev/null || true
 
-# 2. Clean up any stale daemons from a previous run
+# 2. Clean up any stale daemons from a previous run (must close /dev/ccci_fs0 before rmmod!)
 for pf in "$MUX_PID_FILE" "$FSD_PID_FILE"; do
   if [ -f "$pf" ]; then
     kill "$(cat "$pf")" 2>/dev/null || true
     rm -f "$pf"
   fi
 done
+pkill -f "begonia-modem/mtk_at_mux.py" 2>/dev/null || true
+pkill -f "begonia-modem/ccci_fsd.py" 2>/dev/null || true
 rm -f "$READY_FILE"
-
-# 3. Start userspace CCCI NVRAM/FS responder (/dev/ccci_fs0)
-log "Starting ccci_fsd.py..."
-nohup python3 -u "${LIB_DIR}/ccci_fsd.py" > /run/begonia-ccci-fsd.log 2>&1 < /dev/null &
-echo $! > "$FSD_PID_FILE"
 sleep 0.2
 
 wait_hs3() {
@@ -64,7 +61,28 @@ wait_hs3() {
   return 1
 }
 
-# 4. Load mtk_eccci (Stage-48 deferred cold-boot handles warm LK on 1st load)
+# 3. Release LK warm MD1 power-domain state cleanly via attach+detach BEFORE starting MD1
+#    (keeps LK's intact mblock-19 md1rom/md1drdi/md1dsp untouched while resetting MD_BOOT_VECTOR_EN -> 0)
+if [ ! -f /run/begonia-md1-coldcycled ]; then
+  log "Releasing warm LK MD1 power-domain state..."
+  if lsmod | grep -q '^mtk_eccci '; then
+    rmmod mtk_eccci || true
+  else
+    modprobe mtk_eccci parse_on_probe=0 md_pwr_enable=0 md_let_go=0 md_send_hs1=0 || true
+    sleep 0.2
+    rmmod mtk_eccci || true
+  fi
+  sleep 0.4
+  touch /run/begonia-md1-coldcycled
+fi
+
+# 4. Start userspace CCCI NVRAM/FS responder (/dev/ccci_fs0)
+log "Starting ccci_fsd.py..."
+nohup python3 -u "${LIB_DIR}/ccci_fsd.py" > /run/begonia-ccci-fsd.log 2>&1 < /dev/null &
+echo $! > "$FSD_PID_FILE"
+sleep 0.2
+
+# 5. Load mtk_eccci (cold-boots MD1 from intact LK mblock-19 with md_load_fw=0)
 if ! lsmod | grep -q '^mtk_eccci '; then
   log "Loading mtk_eccci..."
   modprobe mtk_eccci
@@ -72,8 +90,14 @@ fi
 
 if ! wait_hs3; then
   log "HS3 not ready on first attempt; retrying clean cold-reload with md_load_fw=1..."
-  rmmod mtk_eccci 2>/dev/null || true
+  kill "$(cat "$FSD_PID_FILE" 2>/dev/null)" 2>/dev/null || true
+  pkill -f "begonia-modem/ccci_fsd.py" 2>/dev/null || true
+  sleep 0.3
+  rmmod mtk_eccci || true
   sleep 0.5
+  nohup python3 -u "${LIB_DIR}/ccci_fsd.py" > /run/begonia-ccci-fsd.log 2>&1 < /dev/null &
+  echo $! > "$FSD_PID_FILE"
+  sleep 0.2
   modprobe mtk_eccci md_load_fw=1
   if ! wait_hs3; then
     log "ERROR: MD1 did not reach HS3 BOOT READY!"

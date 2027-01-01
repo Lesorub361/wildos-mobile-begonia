@@ -36,12 +36,9 @@ mkdir -p "${ROOT}/home/wild/.config/environment.d"
 echo "GTK_A11Y=none" > "${ROOT}/home/wild/.config/environment.d/60-begonia-clean.conf"
 chown wild:wild "${ROOT}/home/wild/.config/environment.d/60-begonia-clean.conf" 2>/dev/null || true
 
-# 3. Disable dead hardware polling services (no mainline modem; NFC -121 spam)
-for svc in neard.service ModemManager.service; do
-  rm -f "${ROOT}/etc/systemd/system/multi-user.target.wants/${svc}"
-  rm -f "${ROOT}/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service"
-done
-echo "OK: disabled neard & ModemManager wants symlinks"
+# 3. Disable dead NFC polling service (keep ModemManager enabled for mtk_eccci cellular modem)
+rm -f "${ROOT}/etc/systemd/system/multi-user.target.wants/neard.service"
+echo "OK: disabled neard wants symlink (ModemManager preserved)"
 
 # 4. Install wild-browser fix helper (bypasses hardened_malloc madvise failure)
 cat > "${ROOT}/usr/local/bin/begonia-fix-browser" <<'EOF'

@@ -436,6 +436,39 @@ if [ -d "$ROOTFS/home/wild" ]; then
   chmod 755 "$ROOTFS/home/wild"
 fi
 
+# Install MediaTek MT6785 MD1 cellular modem stack (mtk_eccci + mtk-at-bridge + ModemManager)
+if [ -d drivers/mtk-eccci/systemd ]; then
+  log "Installing begonia MD1 cellular modem stack"
+  KVER_MOD="$(ls -1 "$ROOTFS/usr/lib/modules" 2>/dev/null | head -n 1 || true)"
+  if [ -n "$KVER_MOD" ] && [ -f drivers/mtk-eccci/mtk_eccci.ko ] && [ -f drivers/mtk-eccci/omnipha/mtk-at-bridge.ko ]; then
+    install -D -m 0644 drivers/mtk-eccci/mtk_eccci.ko "$ROOTFS/usr/lib/modules/${KVER_MOD}/extra/mtk_eccci.ko"
+    install -D -m 0644 drivers/mtk-eccci/omnipha/mtk-at-bridge.ko "$ROOTFS/usr/lib/modules/${KVER_MOD}/extra/mtk-at-bridge.ko"
+    if command -v depmod >/dev/null 2>&1; then
+      depmod -b "$ROOTFS" "$KVER_MOD" || true
+    fi
+    log "Installed mtk_eccci.ko & mtk-at-bridge.ko for kernel ${KVER_MOD}"
+  else
+    log "WARNING: prebuilt mtk_eccci.ko/mtk-at-bridge.ko not found; skipping .ko install"
+  fi
+  install -D -m 0755 drivers/mtk-eccci/tools/ccci_fsd.py "$ROOTFS/usr/local/lib/begonia-modem/ccci_fsd.py"
+  install -D -m 0755 drivers/mtk-eccci/tools/mtk_at_mux.py "$ROOTFS/usr/local/lib/begonia-modem/mtk_at_mux.py"
+  install -D -m 0755 drivers/mtk-eccci/systemd/begonia-modem-start.sh "$ROOTFS/usr/local/bin/begonia-modem-start.sh"
+  install -D -m 0755 drivers/mtk-eccci/systemd/begonia-modem-stop.sh "$ROOTFS/usr/local/bin/begonia-modem-stop.sh"
+  install -D -m 0644 drivers/mtk-eccci/systemd/77-mm-mtk-begonia.rules "$ROOTFS/etc/udev/rules.d/77-mm-mtk-begonia.rules"
+  install -D -m 0644 drivers/mtk-eccci/systemd/mtk-eccci.conf "$ROOTFS/etc/modprobe.d/mtk-eccci.conf"
+  install -D -m 0644 drivers/mtk-eccci/systemd/begonia-modem.service "$ROOTFS/etc/systemd/system/begonia-modem.service"
+  install -D -m 0644 drivers/mtk-eccci/systemd/10-begonia-modem.conf "$ROOTFS/etc/systemd/system/ModemManager.service.d/10-begonia-modem.conf"
+  mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
+  ln -sf /etc/systemd/system/begonia-modem.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-modem.service"
+  if [ -f "$ROOTFS/usr/lib/systemd/system/ModemManager.service" ]; then
+    ln -sf /usr/lib/systemd/system/ModemManager.service \
+      "$ROOTFS/etc/systemd/system/multi-user.target.wants/ModemManager.service"
+    ln -sf /usr/lib/systemd/system/ModemManager.service \
+      "$ROOTFS/etc/systemd/system/dbus-org.freedesktop.ModemManager1.service"
+  fi
+fi
+
 # Install begonia split-Y touchscreen fix (right half x >= 565 reports y = 2339 - y)
 log "Installing begonia-touch-fix service"
 install -D -m 0755 scripts/begonia-touch-fix.py "$ROOTFS/usr/local/bin/begonia-touch-fix.py"
@@ -590,35 +623,48 @@ sudo losetup -d "$VERIFY_LOOP"
 log "Converting GPT userdata disk image to Android sparse format"
 img2simg "$DISK_IMG" "$OUT/begonia-wildos-rootfs.img"
 
-# Repack the UNMODIFIED begonia-linux v0.2.1 CSOT boot.img (exact same kernel,
-# original ramdisk, dtb, recovery_dtbo, header v2 & offsets) with ONLY the
-# cmdline changed to verbose (no quiet/splash/plymouth) so live systemd output
-# shows straight on the screen!
-log "Repacking begonia CSOT boot.img with verbose cmdline (keeping original ramdisk intact)"
-rm -rf "$WORK/unpack_csot"
-mkdir -p "$WORK/unpack_csot"
-python3 "$WORK/mkbootimg/unpack_bootimg.py" \
-  --boot_img "$WORK/begonia/begonia-csot-boot.img" \
-  --out "$WORK/unpack_csot" > "$WORK/unpack_csot/info.txt"
+# Repack CSOT & Tianma boot.img with patched DTB (mtk-eccci@10209000 + no-map mblock-18..21)
+# and verbose cmdline (keeping original kernel, ramdisk, and recovery_dtbo intact).
+repack_boot_with_eccci_dtb() {
+  local IN_BOOT="$1"
+  local OUT_BOOT="$2"
+  local TMP_DIR="$3"
+  rm -rf "$TMP_DIR"
+  mkdir -p "$TMP_DIR"
+  python3 "$WORK/mkbootimg/unpack_bootimg.py" \
+    --boot_img "$IN_BOOT" \
+    --out "$TMP_DIR" > "$TMP_DIR/info.txt"
 
-VERBOSE_CMDLINE="bootopt=64S3,32N2,64N2 fbcon=font:TER16x32 consoleblank=0 mem_sleep_default=s2idle loglevel=7 systemd.show_status=1 pmos_boot_uuid=030944d3-5323-486a-9593-f3c894b592a7 pmos_root_uuid=33326f8b-39f7-4b66-9474-c7da21dc1297 pmos_rootfsopts=defaults"
-python3 "$WORK/mkbootimg/mkbootimg.py" \
-  --header_version 2 \
-  --base 0x40078000 \
-  --kernel_offset 0x00008000 \
-  --ramdisk_offset 0x07c08000 \
-  --second_offset 0xbff88000 \
-  --tags_offset 0x0bc08000 \
-  --dtb_offset 0x0bc08000 \
-  --pagesize 2048 \
-  --kernel "$WORK/unpack_csot/kernel" \
-  --ramdisk "$WORK/unpack_csot/ramdisk" \
-  --dtb "$WORK/unpack_csot/dtb" \
-  --recovery_dtbo "$WORK/unpack_csot/recovery_dtbo" \
-  --cmdline "$VERBOSE_CMDLINE" \
-  --output "$OUT/begonia-wildos-csot-boot.img"
+  local DTB_USE="$TMP_DIR/dtb"
+  if [ -f drivers/mtk-eccci/tools/patch-begonia-dtb.py ] && command -v dtc >/dev/null 2>&1; then
+    python3 drivers/mtk-eccci/tools/patch-begonia-dtb.py "$TMP_DIR/dtb" "$TMP_DIR/dtb.patched"
+    DTB_USE="$TMP_DIR/dtb.patched"
+    log "Patched DTB with mtk-eccci@10209000 for $(basename "$OUT_BOOT")"
+  else
+    log "WARNING: dtc or patch-begonia-dtb.py missing; keeping unpatched DTB"
+  fi
 
-cp "$WORK/begonia/begonia-tianma-boot.img" "$OUT/begonia-wildos-tianma-boot.img"
+  local VERBOSE_CMDLINE="bootopt=64S3,32N2,64N2 fbcon=font:TER16x32 consoleblank=0 mem_sleep_default=s2idle loglevel=7 systemd.show_status=1 pmos_boot_uuid=030944d3-5323-486a-9593-f3c894b592a7 pmos_root_uuid=33326f8b-39f7-4b66-9474-c7da21dc1297 pmos_rootfsopts=defaults"
+  python3 "$WORK/mkbootimg/mkbootimg.py" \
+    --header_version 2 \
+    --base 0x40078000 \
+    --kernel_offset 0x00008000 \
+    --ramdisk_offset 0x07c08000 \
+    --second_offset 0xbff88000 \
+    --tags_offset 0x0bc08000 \
+    --dtb_offset 0x0bc08000 \
+    --pagesize 2048 \
+    --kernel "$TMP_DIR/kernel" \
+    --ramdisk "$TMP_DIR/ramdisk" \
+    --dtb "$DTB_USE" \
+    --recovery_dtbo "$TMP_DIR/recovery_dtbo" \
+    --cmdline "$VERBOSE_CMDLINE" \
+    --output "$OUT_BOOT"
+}
+
+log "Repacking begonia CSOT & Tianma boot.img with mtk-eccci DTB + verbose cmdline"
+repack_boot_with_eccci_dtb "$WORK/begonia/begonia-csot-boot.img" "$OUT/begonia-wildos-csot-boot.img" "$WORK/unpack_csot"
+repack_boot_with_eccci_dtb "$WORK/begonia/begonia-tianma-boot.img" "$OUT/begonia-wildos-tianma-boot.img" "$WORK/unpack_tianma"
 cp "$WORK/begonia/vbmeta-disabled.img" "$OUT/vbmeta-disabled.img"
 
 cd "$OUT"
