@@ -17,9 +17,12 @@
 #include <linux/fs.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
+#include <linux/mm.h>
 #include <linux/moduleparam.h>
+#include <linux/pgtable.h>
 #include <linux/seq_file.h>
 #include <linux/slab.h>
+#include <linux/vmalloc.h>
 
 #include "mt6785_modem_hw.h"
 #include "mtk_eccci.h"
@@ -470,12 +473,34 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	c_size  = c_smem->found_in_dt  ? c_smem->actual_size  : c_smem->expected_size;
 	md_nc_base = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
 
-	/* 1. Prepare runtime_feature[39] table at exact 58 KiB offset in mblock-20 (no-map WC) */
-	rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WC);
-	if (!rt_virt)
-		rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
-	if (!rt_virt)
-		return -ENOMEM;
+	/*
+	 * 1. Map mblock-20 (1 MiB) write-combined via vmap() so writes bypass
+	 * AP L1/L2/L3 cache even without `no-map;` in DT (matching omnipha's
+	 * MEMREMAP_WC semantics with zero memremap-on-ram warning).
+	 */
+	{
+		unsigned long pfn = (unsigned long)(nc_base >> PAGE_SHIFT);
+		unsigned int nr_pages = SMEM_INIT_CLEAR_SIZE >> PAGE_SHIFT;
+		struct page **pages = kvmalloc_array(nr_pages, sizeof(*pages), GFP_KERNEL);
+		unsigned int pi;
+
+		rt_virt = NULL;
+		if (pages) {
+			for (pi = 0; pi < nr_pages; pi++)
+				pages[pi] = pfn_to_page(pfn + pi);
+			/* Clean & invalidate any pre-existing linear-map cache lines */
+			if (pfn_valid(pfn))
+				eccci_flush_dcache_range(phys_to_virt(nc_base),
+							 SMEM_INIT_CLEAR_SIZE);
+			rt_virt = vmap(pages, nr_pages, VM_MAP,
+				       pgprot_writecombine(PAGE_KERNEL));
+			kvfree(pages);
+		}
+		if (!rt_virt)
+			rt_virt = memremap(nc_base, SMEM_INIT_CLEAR_SIZE, MEMREMAP_WB);
+		if (!rt_virt)
+			return -ENOMEM;
+	}
 
 	memset(rt_virt, 0, SMEM_INIT_CLEAR_SIZE);
 	eccci_init_hw_ringbufs((uint8_t *)rt_virt, &mcu_used, &exp_used);
@@ -616,9 +641,11 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 			rt_len += (uint32_t)sizeof(rh);
 		}
 	}
-	eccci_flush_dcache_range(rt_virt, SMEM_INIT_CLEAR_SIZE);
 	wmb();
-	memunmap(rt_virt);
+	if (is_vmalloc_addr(rt_virt))
+		vunmap(rt_virt);
+	else
+		memunmap(rt_virt);
 
 	/* 2. Build exact ap_query_md_feature_v2_1 packet in H2D_SRAM */
 	memset(&q, 0, sizeof(q));
