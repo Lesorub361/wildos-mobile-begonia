@@ -80,8 +80,41 @@ def add_nomap_to_mblocks(dts: str) -> str:
     return dts
 
 
+def inject_ccci_nomap_regions(dts: str) -> str:
+    """
+    MT6785 LK creates mblock-19..21 dynamically without `no-map;`, leaving modem
+    DRAM inside Linux 7.4's cacheable linear map (causing memremap WC warnings
+    and cache coherency hangs). Inject explicit static `no-map;` reservations
+    matching the verified LK addresses before boot.
+    """
+    if "ccci-md-mem@ac000000" in dts:
+        return dts
+    m = re.search(r"reserved-memory\s*\{", dts)
+    if not m:
+        return dts
+    insert_at = m.end()
+    nomap_nodes = """
+\t\tccci-md-mem@ac000000 {
+\t\t\treg = <0x00 0xac000000 0x00 0x10000000>;
+\t\t\tno-map;
+\t\t};
+
+\t\tccci-nc-smem@8e000000 {
+\t\t\treg = <0x00 0x8e000000 0x00 0x01770000>;
+\t\t\tno-map;
+\t\t};
+
+\t\tccci-c-smem@8c000000 {
+\t\t\treg = <0x00 0x8c000000 0x00 0x00d80000>;
+\t\t\tno-map;
+\t\t};
+"""
+    return dts[:insert_at] + nomap_nodes + dts[insert_at:]
+
+
 def patch_dts_text(dts: str) -> str:
     dts = add_nomap_to_mblocks(dts)
+    dts = inject_ccci_nomap_regions(dts)
     if NODE_MARKER in dts:
         return dts
 
