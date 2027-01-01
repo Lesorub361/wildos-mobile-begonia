@@ -476,7 +476,7 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 			};
 			const struct eccci_mem_region *nc = &priv->mem[2];
 			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
-			void *v = memremap(base + 0x29000ULL, 0xb4400U, MEMREMAP_WB);
+			void *v = memremap(base + 0x28000ULL, 0xb4400U, MEMREMAP_WB);
 
 			if (v) {
 				uint8_t *b = (uint8_t *)v;
@@ -720,11 +720,13 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 			writel(BIT(8), iao + 0xa8); /* infra_md_tmp_share */
 			writel(BIT(16) | BIT(17) | BIT(18) | BIT(19) | BIT(28) | BIT(29),
 			       iao + 0xc4); /* ccif2/3/4 ap/md */
+			/* Exact MT6785 ccci_set_clk_cg: set MD_PCCIF4_PWR_ON (INFRA_AO + 0x22C = 1) */
+			writel(1U, iao + 0x22c);
 			wmb();
 			dev_info(&pdev->dev,
-				 "ungated MD/CCIF1-4 clocks: sta=0x%08x 0x%08x 0x%08x 0x%08x\n",
+				 "ungated MD/CCIF1-4 clocks + PCCIF4_PWR_ON: sta=0x%08x 0x%08x 0x%08x 0x%08x pccif4=0x%08x\n",
 				 readl(iao + 0x90), readl(iao + 0x94),
-				 readl(iao + 0xac), readl(iao + 0xc8));
+				 readl(iao + 0xac), readl(iao + 0xc8), readl(iao + 0x22c));
 			iounmap(iao);
 		}
 	}

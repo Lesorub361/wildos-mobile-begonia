@@ -132,11 +132,43 @@ int eccci_dump_md_stats_ro(struct seq_file *m, bool allow_ioremap)
 		void *tag = memremap(0x00bff60000ULL, 0x10000, MEMREMAP_WB);
 
 		if (tag) {
-			uint32_t i;
+			uint8_t *b = (uint8_t *)tag;
+			uint32_t off = 0, cnt = 0;
 
-			seq_puts(m, "mblock18_tag_mem:\n");
-			for (i = 0; i < 128; i += 16)
-				seq_printf(m, "  %03x: %*ph\n", i, 16, (uint8_t *)tag + i);
+			seq_puts(m, "mblock18_lk_tags:\n");
+			while (off + 76 <= 0x10000 && cnt < 48) {
+				char name[65];
+				uint32_t doff = 0, dsz = 0, next = 0;
+				uint32_t i;
+
+				if (b[off] < 0x20 || b[off] > 0x7e)
+					break;
+				memcpy(name, b + off, 64);
+				name[64] = '\0';
+				for (i = 0; i < 64; i++) {
+					if (name[i] == '\0')
+						break;
+					if ((unsigned char)name[i] < 0x20 || (unsigned char)name[i] > 0x7e) {
+						name[i] = '\0';
+						break;
+					}
+				}
+				memcpy(&doff, b + off + 64, 4);
+				memcpy(&dsz,  b + off + 68, 4);
+				memcpy(&next, b + off + 72, 4);
+				seq_printf(m, "  tag[%02u] off=0x%04x name=%-28s doff=0x%04x dsz=%u next=0x%04x",
+					   cnt, off, name, doff, dsz, next);
+				if (doff < 0x10000 && dsz > 0 && doff + dsz <= 0x10000) {
+					uint32_t show = (dsz > 32) ? 32 : dsz;
+
+					seq_printf(m, " data=%*ph", show, b + doff);
+				}
+				seq_puts(m, "\n");
+				cnt++;
+				if (next <= off || next >= 0x10000)
+					break;
+				off = next;
+			}
 			memunmap(tag);
 		}
 	}

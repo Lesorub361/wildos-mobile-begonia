@@ -171,6 +171,15 @@ static bool md_reset_ccif;
 module_param(md_reset_ccif, bool, 0444);
 MODULE_PARM_DESC(md_reset_ccif, "Reset AP_MD1_CCIF via INFRA_AO 0x150/0x154 bit 8 and write nbrt footer");
 
+/* Exact MT6785 Bank4 MD-view bases from 4.14 ccci_modem.c:873 & :712 */
+static uint32_t md_view_nc = 0x40000000U;
+module_param(md_view_nc, uint, 0444);
+MODULE_PARM_DESC(md_view_nc, "MD-view base for bank4 non-cacheable SMEM (default: 0x40000000)");
+
+static uint32_t md_view_c = 0x48000000U;
+module_param(md_view_c, uint, 0444);
+MODULE_PARM_DESC(md_view_c, "MD-view base for bank4 cacheable SMEM (default: 0x48000000)");
+
 int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 {
 	void __iomem *bvec;
@@ -211,10 +220,7 @@ int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 	if (md_reset_ccif && priv->ap_ccif_base) {
 		void __iomem *iao = ioremap(MT6785_INFRA_AO_BASE, 0x200);
 		void __iomem *md_ccif = ioremap(MT6785_MD_CCIF0_BASE, MT6785_AP_CCIF0_SIZE);
-		const struct eccci_mem_region *nc = &priv->mem[2];
-		uint32_t md_nc_base = (uint32_t)((nc->found_in_dt ?
-						  nc->actual_base : nc->expected_base) -
-						 0x40000000ULL);
+		uint32_t md_nc_base = md_view_nc;
 		uint32_t i;
 
 		if (iao) {
@@ -232,12 +238,12 @@ int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 		}
 		if (md_ccif)
 			iounmap(md_ccif);
-		/* Write exact nbrt / SMEM_USER_RAW_MDSS_DBG footer */
+		/* Write exact nbrt / SMEM_USER_RAW_MDSS_DBG footer (10 KiB on 6295) */
 		writel(0x7274626EU, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 12);
 		writel(md_nc_base + 0x800U, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 8);
-		writel(0x3800U, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 4);
+		writel(0x2800U, priv->ap_ccif_base + APCCIF_CHDATA + MT6785_CCIF_SRAM_SIZE - 4);
 		wmb();
-		dev_info(priv->dev, "ccci_reset_ccif_hw done (nbrt MDSS @ 0x%08x size=0x3800)\n",
+		dev_info(priv->dev, "ccci_reset_ccif_hw done (nbrt MDSS @ 0x%08x size=0x2800)\n",
 			 md_nc_base + 0x800U);
 	} else if (priv->ap_ccif_base) {
 		uint32_t i, old_r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
@@ -355,23 +361,24 @@ struct ccci_rt_misc_element {
 	uint32_t feature[4];
 } __attribute__((packed));
 
-/* Exact MT6785 (begonia) mblock-20 non-cacheable layout from 4.14 ccci_modem.c */
+/* Exact MT6785 (MD_GENERATION=6295) md1_6293_noncacheable_fat layout from 4.14 ccci_modem.c */
 #define SMEM_OFF_EX_DBG		0x00000U	/* 64 KiB: MDCCCI_DBG/MDSS/RESERVED */
 #define SMEM_SIZE_EX_DBG	0x10000U
 #define SMEM_OFF_RUNTIME_DATA	0x0e800U	/* 58 KiB: 4 KiB runtime data (AP 2K + MD 2K) */
+#define SMEM_OFF_DBM		(0x10000U - 176U) /* 64 KiB - 176 B: DBM + 0x44444444 guards */
 #define SMEM_OFF_CCISM_SCP	0x10000U	/* 64 KiB: 32 KiB */
 #define SMEM_SIZE_CCISM_SCP	0x08000U
 #define SMEM_OFF_CCB_CTRL	0x18000U	/* 96 KiB: 4 KiB */
 #define SMEM_SIZE_CCB_CTRL	0x01000U
-#define SMEM_OFF_NETD		0x19000U	/* 100 KiB: 8 KiB */
-#define SMEM_SIZE_NETD		0x02000U
-#define SMEM_OFF_USB		0x1b000U	/* 108 KiB: 4 KiB */
+#define SMEM_OFF_NETD		0x19000U	/* 100 KiB: 4 KiB */
+#define SMEM_SIZE_NETD		0x01000U
+#define SMEM_OFF_USB		0x1a000U	/* 104 KiB: 4 KiB */
 #define SMEM_SIZE_USB		0x01000U
-#define SMEM_OFF_AUDIO		0x1c000U	/* 112 KiB: 52 KiB */
+#define SMEM_OFF_AUDIO		0x1b000U	/* 108 KiB: 52 KiB */
 #define SMEM_SIZE_AUDIO		0x0d000U
-#define SMEM_OFF_CCISM_MCU	0x29000U	/* 164 KiB: 721 KiB */
+#define SMEM_OFF_CCISM_MCU	0x28000U	/* 160 KiB: 721 KiB */
 #define SMEM_SIZE_CCISM_MCU	0xb4400U
-#define SMEM_OFF_CCISM_MCU_EXP	0xdd400U	/* 885 KiB: 121 KiB */
+#define SMEM_OFF_CCISM_MCU_EXP	0xdc400U	/* 881 KiB: 121 KiB */
 #define SMEM_SIZE_CCISM_MCU_EXP	0x1e400U
 #define SMEM_INIT_CLEAR_SIZE	0x100000U	/* 1 MiB */
 
@@ -476,7 +483,7 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 {
 	const struct eccci_mem_region *nc_smem = &priv->mem[2]; /* mblock-20 */
 	const struct eccci_mem_region *c_smem  = &priv->mem[3]; /* mblock-21 */
-	uint64_t nc_base, nc_size, c_base, c_size;
+	uint64_t nc_base, nc_size, c_size;
 	uint32_t md_nc_base;
 	void *rt_virt;
 	uint8_t *p;
@@ -491,9 +498,8 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 
 	nc_base = nc_smem->found_in_dt ? nc_smem->actual_base : nc_smem->expected_base;
 	nc_size = nc_smem->found_in_dt ? nc_smem->actual_size : nc_smem->expected_size;
-	c_base  = c_smem->found_in_dt  ? c_smem->actual_base  : c_smem->expected_base;
 	c_size  = c_smem->found_in_dt  ? c_smem->actual_size  : c_smem->expected_size;
-	md_nc_base = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
+	md_nc_base = md_view_nc;
 
 	/*
 	 * 1. Map mblock-20 (1 MiB) write-combined via vmap() so writes bypass
@@ -525,6 +531,16 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	}
 
 	memset(rt_virt, 0, SMEM_INIT_CLEAR_SIZE);
+	/* Exact MT6785 md_cd_smem_sub_region_init(): DBM guard pattern 0x44444444 */
+	{
+		uint32_t g = 0x44444444U;
+		uint8_t *dbm = (uint8_t *)rt_virt + SMEM_OFF_DBM;
+
+		memcpy(dbm + 0, &g, 4);
+		memcpy(dbm + 4, &g, 4);
+		memcpy(dbm + 168, &g, 4);
+		memcpy(dbm + 172, &g, 4);
+	}
 	eccci_init_hw_ringbufs((uint8_t *)rt_virt, &mcu_used, &exp_used);
 	p = (uint8_t *)rt_virt + SMEM_OFF_RUNTIME_DATA;
 
@@ -678,9 +694,9 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	q.ap_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_AP;
 	q.md_runtime_data_addr = q.ap_runtime_data_addr + CCCI_SMEM_SIZE_RUNTIME_AP;
 	q.md_runtime_data_size = CCCI_SMEM_SIZE_RUNTIME_MD;
-	q.noncached_mpu_start_addr = (uint32_t)(nc_base - MT6785_MD_VIEW_OFFSET);
+	q.noncached_mpu_start_addr = md_view_nc;
 	q.noncached_mpu_total_size = (uint32_t)nc_size;
-	q.cached_mpu_start_addr    = (uint32_t)(c_base - MT6785_MD_VIEW_OFFSET);
+	q.cached_mpu_start_addr    = md_view_c;
 	q.cached_mpu_total_size    = (uint32_t)c_size;
 	q.tail_pattern = AP_FEATURE_QUERY_PATTERN;
 
@@ -716,8 +732,9 @@ int eccci_send_hs1_runtime_data(struct eccci_priv *priv)
 	writel(MT6785_H2D_SRAM,       priv->ap_ccif_base + APCCIF_TCHNUM);
 
 	dev_info(priv->dev,
-		 "sent Stage-30 ap_query_md_v2_1 (%u B @ CHDATA+0x%x, rt=%u B @ MD 0x%08x, q=%u empty=%d min=%d mcu=0x%x exp=0x%x)\n",
+		 "sent Stage-42 ap_query_md_v2_1 (%u B @ CHDATA+0x%x, rt=%u B @ MD 0x%08x, nc=0x%08x c=0x%08x q=%u empty=%d min=%d mcu=0x%x exp=0x%x)\n",
 		 pkt_len, CCIF_UP_HEADER_OFFSET, rt_len, q.ap_runtime_data_addr,
+		 md_view_nc, md_view_c,
 		 md_ccif_q_num, md_emit_empty_q, md_minimal_rt, mcu_used, exp_used);
 	return 0;
 }
