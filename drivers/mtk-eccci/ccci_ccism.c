@@ -690,6 +690,11 @@ static void ccism_handle_rpc_pkt(struct eccci_ccism *c, const uint8_t *pkt, size
 
 		memcpy(name_dbg, args[0].data, n);
 		name_dbg[n] = '\0';
+	} else if (op_id == RPC_OP_QUERY_AP_SYS_PROP && para_num >= 1 && args[0].len >= 1) {
+		size_t n = min((size_t)args[0].len, sizeof(name_dbg) - 1);
+
+		memcpy(name_dbg, args[0].data, n);
+		name_dbg[n] = '\0';
 	} else if (op_id == RPC_OP_DTSI_QUERY && para_num >= 1 && args[0].len >= 66) {
 		size_t n = min((size_t)64, sizeof(name_dbg) - 1);
 
@@ -856,12 +861,13 @@ static void ccism_handle_rpc_pkt(struct eccci_ccism *c, const uint8_t *pkt, size
 		break;
 	}
 	case RPC_OP_QUERY_AP_SYS_PROP: {
-		/* Return status 0 + empty string */
+		/* Return status 0 + empty NUL-terminated string (and log exact requested key) */
 		wr_le32(words[0], 0, 0);
 		out_args[0] = (struct rpc_arg_ref){ 4, words[0] };
 		out_args[1] = (struct rpc_arg_ref){ 1, extra };
 		out_n = 2;
-		dev_info(priv->dev, "RPC[0x%04x] QUERY_AP_SYS_PROP -> empty\n", op_id);
+		dev_info(priv->dev, "RPC[0x%04x] QUERY_AP_SYS_PROP '%s' (para=%u len0=%u) -> empty\n",
+			 op_id, name_dbg, para_num, para_num ? args[0].len : 0U);
 		break;
 	}
 	case RPC_OP_TRNG: {
@@ -946,7 +952,7 @@ static void ccism_handle_q0_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_
 
 		c->status_rx_cnt++;
 		write_ccci_hdr(hb, d0, d1, CCCI_CH_STATUS_TX,
-			       c->q0_tx_seq++, false, res);
+			       c->q0_tx_seq++, true, res);
 		(void)ccism_ring_send_tx(c, 0, hb, sizeof(hb));
 	} else if (ch == CCCI_CH_SYSTEM_RX) {
 		c->sys_rx_cnt++;
@@ -1313,19 +1319,36 @@ int eccci_ccism_dump_ro(struct seq_file *m, struct eccci_priv *priv)
 				   rd_le32(b, 0x14), rd_le32(b, 0x18), rd_le32(b, 0x1c));
 		}
 		{
+			const uint8_t *mdccci = (const uint8_t *)priv->smem_va;
 			const uint8_t *mdss = (const uint8_t *)priv->smem_va + 0x0800U;
 			uint32_t ver = rd_le32(mdss, 0x00);
+			uint32_t off;
 
+			seq_printf(m, "MDCCCI_DBG: w0=0x%08x w1=0x%08x seqerr=0x%08x\n",
+				   rd_le32(mdccci, 0x00), rd_le32(mdccci, 0x04),
+				   rd_le32(mdccci, 0x34));
 			if ((ver & 0xFFFF0000U) == 0xAB000000U) {
-				char fname[65];
+				uint32_t cores = rd_le32(mdss, 0x04);
 
-				memcpy(fname, mdss + 0x0a0, 64);
-				fname[64] = '\0';
-				seq_printf(m, "EX_OVERVIEW: ver=0x%08x cores=%u type=0x%x mc=%u line=%u c1=0x%08x c2=0x%08x file=%.64s\n",
-					   ver, rd_le32(mdss, 0x04),
-					   (unsigned int)(mdss[0x98] | (mdss[0x99] << 8)),
-					   mdss[0x9b], rd_le32(mdss, 0x1a0),
-					   rd_le32(mdss, 0x1a4), rd_le32(mdss, 0x1a8), fname);
+				seq_printf(m, "EX_OVERVIEW: ver=0x%08x cores=%u\n", ver, cores);
+				for (off = 0; off < 0x240U; off += 16U) {
+					char asc[17];
+					uint32_t k;
+
+					for (k = 0; k < 16U; k++) {
+						uint8_t b = mdss[off + k];
+
+						asc[k] = (b >= 32 && b < 127) ? (char)b : '.';
+					}
+					asc[16] = '\0';
+					seq_printf(m, "  mdss+0x%03x: %08x %08x %08x %08x  |%s|\n",
+						   off,
+						   rd_le32(mdss, off + 0),
+						   rd_le32(mdss, off + 4),
+						   rd_le32(mdss, off + 8),
+						   rd_le32(mdss, off + 12),
+						   asc);
+				}
 			}
 		}
 	}

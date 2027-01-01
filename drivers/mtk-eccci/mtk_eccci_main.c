@@ -636,19 +636,22 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 		if (iao) {
 			/*
 			 * Write-1-to-clear clock gates matching MT6785 clk-mt6785.c.
-			 * CRITICAL: BIT(7) on +0x8c = CLK_INFRA_DVFSRC! Linux 7.4's
-			 * clk_disable_unused() gates it off, which hangs the entire
-			 * INFRA/AXI bus the instant MD1 accesses DVFSRC (0x10012000)
-			 * at +130 ms post-HS2! BIT(31) = CLK_INFRA_DRAMC_26M.
+			 * CRITICAL: Linux 7.4's clk_disable_unused() gates off:
+			 *   - INFRA1 BIT(7)  = CLK_INFRA_DVFSRC (hangs INFRA/AXI at +130 ms)
+			 *   - INFRA3 BIT(20) = CLK_INFRA_SEJ_F13M (stalls SST_SEJ_Derive_AES_Key_KDF_Key)
+			 *   - INFRA3 BIT(21) = CLK_INFRA_AES_BCLK
+			 *   - INFRA1 BIT(24/25/30) = DEBUGSYS / AUDIO / DEVMPU_BCLK
 			 */
-			writel(BIT(2), iao + 0x84); /* infra_pmic_md */
-			writel(BIT(7) | BIT(12) | BIT(13) | BIT(14) |
-			       BIT(23) | BIT(26) | BIT(31),
-			       iao + 0x8c); /* dvfsrc, ccif1, auxadc_md, ccif0, dramc_26m */
-			writel(BIT(8), iao + 0xa8); /* infra_md_tmp_share */
+			writel(BIT(2) | BIT(5) | BIT(6) | BIT(10),
+			       iao + 0x84); /* pmic_md, sej, apxgpt, therm */
+			writel(BIT(7) | BIT(12) | BIT(13) | BIT(14) | BIT(19) |
+			       BIT(23) | BIT(24) | BIT(25) | BIT(26) | BIT(30) | BIT(31),
+			       iao + 0x8c); /* dvfsrc, ccif1, auxadc_md, xiu, ccif0, debugsys, audio, devmpu, dramc_26m */
+			writel(BIT(4) | BIT(8),
+			       iao + 0xa8); /* audio_26m, infra_md_tmp_share */
 			writel(BIT(8) | BIT(16) | BIT(17) | BIT(18) | BIT(19) |
-			       BIT(28) | BIT(29),
-			       iao + 0xc4); /* md_msdc0, ccif2/3/4 ap/md */
+			       BIT(20) | BIT(21) | BIT(28) | BIT(29),
+			       iao + 0xc4); /* md_msdc0, ccif2/3/4, sej_f13m, aes_bclk */
 			/* Exact MT6785 ccci_set_clk_cg: set MD_PCCIF4_PWR_ON (INFRA_AO + 0x22C = 1) */
 			writel(1U, iao + 0x22c);
 			wmb();
