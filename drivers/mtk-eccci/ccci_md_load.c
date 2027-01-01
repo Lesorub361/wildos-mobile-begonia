@@ -334,9 +334,7 @@ static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t 
 	uint32_t hdr = CCCI_RBF_HEADER;
 	uint32_t ftr = CCCI_RBF_FOOTER;
 
-	if (rx_size == 0 && tx_size == 0)
-		return 0;
-
+	/* Always emit 40-byte ctl frame even for 0/0 queues (matches ccci_create_ringbuf) */
 	memset(buf, 0, buflen);
 	memcpy(buf + 0, &hdr, 4);
 	memcpy(buf + 4, &hdr, 4);
@@ -349,30 +347,38 @@ static uint32_t eccci_init_one_ringbuf(uint8_t *buf, uint32_t rx_size, uint32_t 
 	return buflen;
 }
 
+#define CCCI_CCIF_QUEUE_NUM	16U /* MD_GENERATION >= 6295 (MT6785) */
+
 static void eccci_init_hw_ringbufs(uint8_t *smem_base)
 {
-	static const uint32_t rx_q[9] = {
+	static const uint32_t rx_q[CCCI_CCIF_QUEUE_NUM] = {
 		80 * 1024, 80 * 1024, 40 * 1024, 80 * 1024,
-		20 * 1024, 20 * 1024, 64 * 1024, 0, 8 * 1024
+		20 * 1024, 20 * 1024, 64 * 1024, 0,
+		8 * 1024, 0, 0, 0, 0, 0, 0, 0
 	};
-	static const uint32_t tx_q[9] = {
+	static const uint32_t tx_q[CCCI_CCIF_QUEUE_NUM] = {
 		128 * 1024, 40 * 1024, 8 * 1024, 40 * 1024,
-		20 * 1024, 20 * 1024, 64 * 1024, 0, 8 * 1024
+		20 * 1024, 20 * 1024, 64 * 1024, 0,
+		8 * 1024, 0, 0, 0, 0, 0, 0, 0
 	};
-	static const uint32_t rx_exp[7] = {
-		12 * 1024, 32 * 1024, 8 * 1024, 0, 0, 0, 8 * 1024
+	static const uint32_t rx_exp[CCCI_CCIF_QUEUE_NUM] = {
+		12 * 1024, 32 * 1024, 8 * 1024, 0,
+		0, 0, 8 * 1024, 0,
+		0, 0, 0, 0, 0, 0, 0, 0
 	};
-	static const uint32_t tx_exp[7] = {
-		12 * 1024, 32 * 1024, 8 * 1024, 0, 0, 0, 8 * 1024
+	static const uint32_t tx_exp[CCCI_CCIF_QUEUE_NUM] = {
+		12 * 1024, 32 * 1024, 8 * 1024, 0,
+		0, 0, 8 * 1024, 0,
+		0, 0, 0, 0, 0, 0, 0, 0
 	};
 	uint32_t off, i;
 
 	off = SMEM_OFF_CCISM_MCU;
-	for (i = 0; i < 9; i++)
+	for (i = 0; i < CCCI_CCIF_QUEUE_NUM; i++)
 		off += eccci_init_one_ringbuf(smem_base + off, rx_q[i], tx_q[i]);
 
 	off = SMEM_OFF_CCISM_MCU_EXP;
-	for (i = 0; i < 7; i++)
+	for (i = 0; i < CCCI_CCIF_QUEUE_NUM; i++)
 		off += eccci_init_one_ringbuf(smem_base + off, rx_exp[i], tx_exp[i]);
 }
 
