@@ -461,7 +461,53 @@ static void mtk_eccci_hs1_work(struct work_struct *work)
 		if (md_stats)
 			iounmap(md_stats);
 		if (!rch)
-			dev_info(priv->dev, "post-HS1 +10000ms APCCIF_RCHNUM=0x00000000 (clean!)\n");
+			dev_info(priv->dev, "post-HS1 +10000ms APCCIF_RCHNUM=0x00000000 (irq_cnt=%d last_rch=0x%08x)\n",
+				 atomic_read(&priv->ccif0_irq_count), priv->last_rchnum);
+
+		/* Inspect CCISM_MCU Q0..Q8 ringbuf pointers (rx_r/rx_w/rx_len) */
+		{
+			static const uint32_t rq[9] = {
+				80*1024, 80*1024, 40*1024, 80*1024,
+				20*1024, 20*1024, 64*1024, 0, 8*1024
+			};
+			static const uint32_t tq[9] = {
+				128*1024, 40*1024, 8*1024, 40*1024,
+				20*1024, 20*1024, 64*1024, 0, 8*1024
+			};
+			const struct eccci_mem_region *nc = &priv->mem[2];
+			uint64_t base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
+			void *v = memremap(base + 0x29000ULL, 0xb4400U, MEMREMAP_WB);
+
+			if (v) {
+				uint8_t *b = (uint8_t *)v;
+				uint32_t qi, off = 0;
+
+#ifdef CONFIG_ARM64
+				{
+					uint32_t c;
+
+					for (c = 0; c < 0xb4400U; c += 64)
+						asm volatile("dc civac, %0" :: "r"(b + c) : "memory");
+					asm volatile("dsb sy" ::: "memory");
+				}
+#endif
+				for (qi = 0; qi < 9; qi++) {
+					uint32_t ctl[6];
+
+					memcpy(ctl, b + off + 8, sizeof(ctl));
+					if (ctl[1] != 0 || ctl[0] != 0 || qi == 0 || qi == 4 || qi == 5) {
+						dev_info(priv->dev,
+							 "CCISM Q%u: rx_r=%u rx_w=%u rx_len=%u tx_r=%u tx_w=%u tx_len=%u\n",
+							 qi, ctl[0], ctl[1], ctl[2], ctl[3], ctl[4], ctl[5]);
+						if (ctl[1] > 0 && ctl[2] >= 64)
+							dev_info(priv->dev, "  Q%u rx[0..63]: %*ph\n",
+								 qi, 64, b + off + 32);
+					}
+					off += 40U + rq[qi] + tq[qi];
+				}
+				memunmap(v);
+			}
+		}
 	}
 
 	if (md_ex_ack && (rch & (1U << MT6785_D2H_EXCEPTION_INIT))) {
@@ -793,9 +839,11 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 				if (eccci_set_md_srcclkena(true, &b, &a) == 0)
 					dev_info(&pdev->dev, "MD_SRCCLKENA on: 0x%08x -> 0x%08x\n", b, a);
 			}
-			if (!hw_ret && md_load_fw) {
-				int lret = eccci_load_md1_fw(priv, true);
+			if (!hw_ret) {
+				int lret = 0;
 
+				if (md_load_fw)
+					lret = eccci_load_md1_fw(priv, true);
 				if (!lret && md_let_go) {
 					(void)eccci_md1_let_go(priv, true);
 					if (md_poll_only && priv->ap_ccif_base) {

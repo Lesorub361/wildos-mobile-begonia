@@ -180,9 +180,31 @@ int eccci_md1_let_go(struct eccci_priv *priv, bool do_boot)
 	if (!do_boot)
 		return 0;
 
+	/*
+	 * Per MT6785 4.14 modem_sys1.c ("modem image ready, bypass load") and
+	 * omnipha/mtk-md1-boot.c, LK ALREADY loads md1rom/md1dsp/md1drdi into
+	 * mblock-19 @ 0xac000000 at their exact load addresses. Allow md_let_go
+	 * WITHOUT md_load_fw so we never corrupt LK's intact md1dsp/md1drdi!
+	 */
 	if (!priv->fw_loaded) {
-		dev_warn(priv->dev, "md_let_go refused: firmware not loaded\n");
-		return -EINVAL;
+		const struct eccci_mem_region *md_mem = &priv->mem[1];
+		uint64_t mem_base = md_mem->found_in_dt ?
+				    md_mem->actual_base : md_mem->expected_base;
+		void *v = memremap(mem_base, PAGE_SIZE, MEMREMAP_WB);
+
+		if (v) {
+			uint32_t w0 = 0, w1 = 0;
+
+			memcpy(&w0, v, 4);
+			memcpy(&w1, (uint8_t *)v + 4, 4);
+			priv->fw_first_word0 = w0;
+			priv->fw_first_word1 = w1;
+			memunmap(v);
+		}
+		dev_info(priv->dev,
+			 "bypassing md_load_fw: using LK-loaded mblock-19 @ 0x%llx (w0=0x%08x w1=0x%08x)\n",
+			 (unsigned long long)mem_base,
+			 priv->fw_first_word0, priv->fw_first_word1);
 	}
 
 	/* Optional exact MT6785 ccci_reset_ccif_hw() before releasing MD1 */
