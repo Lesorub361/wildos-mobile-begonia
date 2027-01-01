@@ -11,6 +11,9 @@ MUX_PID_FILE="/run/begonia-at-mux.pid"
 
 log() { echo "[begonia-modem] $*"; }
 
+# Keep Wi-Fi responsive when idle (prevents SSH drops during screen sleep)
+iw dev wlan0 set power_save off 2>/dev/null || true
+
 # 0. Wait briefly for UFS by-partlabel symlinks on early boot
 for _ in $(seq 1 30); do
   [ -e /dev/disk/by-partlabel/nvdata ] && [ -e /dev/disk/by-partlabel/md1img ] && break

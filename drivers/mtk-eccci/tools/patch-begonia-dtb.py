@@ -99,8 +99,8 @@ def patch_dts_text(dts: str) -> str:
 \t\t\treg = <0x00 0x10209000 0x00 0x1000>,
 \t\t\t      <0x00 0x1020a000 0x00 0x1000>;
 \t\t\treg-names = "ap_ccif0", "md_ccif0";
-\t\t\tinterrupts = <0x00 0xae 0x08>, <0x00 0xaf 0x08>, <0x00 0x4d 0x02>;
-\t\t\tinterrupt-names = "ap_ccif0", "md_ccif0", "mdwdt";
+\t\t\tinterrupts = <0x00 0xae 0x08>, <0x00 0xaf 0x08>, <0x00 0x4d 0x02>, <0x00 0xc7 0x04>;
+\t\t\tinterrupt-names = "ap_ccif0", "md_ccif0", "mdwdt", "dpmaif";
 \t\t\tclocks = <{infracfg_ph} 0x2b>, <{infracfg_ph} 0x2e>, <{infracfg_ph} 0x65>;
 \t\t\tclock-names = "infra-ccif-ap", "infra-ccif-md", "infra-dpmaif";
 \t\t\tpower-domains = <{spm_ph} 0x04>;

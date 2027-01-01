@@ -30,7 +30,7 @@
 #endif
 
 #define MTK_ECCCI_DRV_NAME		"mtk_eccci"
-#define MTK_ECCCI_STAGE			"stage48-modem-ready"
+#define MTK_ECCCI_STAGE			"stage49-dpmaif-ccmni"
 
 /* Standard MediaTek MTK_IMG_HDR constants */
 #define MTK_IMG_HDR_MAGIC		0x58881688U
@@ -132,6 +132,7 @@ struct eccci_priv {
 	struct clk                *clk_dpmaif;
 	int                        irq_ap;
 	int                        irq_wdt;
+	int                        irq_dpmaif;
 	bool                       pwr_enabled;
 	bool                       clks_enabled;
 	bool                       irq_requested;
@@ -155,6 +156,7 @@ struct eccci_priv {
 	void                      *smem_va;
 	uint32_t                   smem_size;
 	struct eccci_ccism        *ccism;
+	struct eccci_dpmaif       *dpmaif;
 	struct eccci_mem_region    mem[ECCCI_NUM_MEM_REGIONS];
 	struct eccci_md_image_info img;
 };
@@ -181,6 +183,9 @@ int eccci_ccism_init(struct eccci_priv *priv);
 void eccci_ccism_exit(struct eccci_priv *priv);
 void eccci_ccism_on_irq(struct eccci_priv *priv, uint32_t rchnum);
 int eccci_ccism_dump_ro(struct seq_file *m, struct eccci_priv *priv);
+int eccci_dpmaif_init(struct eccci_priv *priv);
+void eccci_dpmaif_exit(struct eccci_priv *priv);
+int eccci_dpmaif_dump_ro(struct seq_file *m, struct eccci_priv *priv);
 
 #endif /* __KERNEL__ */
 

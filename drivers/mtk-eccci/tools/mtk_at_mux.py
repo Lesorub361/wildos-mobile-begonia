@@ -349,6 +349,7 @@ def preinit_modem(at_fd: int, erat: int = 1):
     for cmd, wt in (
         ("ATE0", 0.8),
         ("AT+ESLP=0", 0.8),
+        ("AT+EDALLOW=1", 0.8),
         (f"AT+ERAT={erat}", 1.5),
         ("AT+CFUN=1", 5.0),
     ):

@@ -388,6 +388,12 @@ static int eccci_ccism_ro_show(struct seq_file *m, void *v)
 }
 DEFINE_SHOW_ATTRIBUTE(eccci_ccism_ro);
 
+static int eccci_dpmaif_net_ro_show(struct seq_file *m, void *v)
+{
+	return eccci_dpmaif_dump_ro(m, m->private);
+}
+DEFINE_SHOW_ATTRIBUTE(eccci_dpmaif_net_ro);
+
 static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
@@ -808,6 +814,7 @@ static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device
 		priv->irq_requested = false;
 	}
 	cancel_work_sync(&priv->hs1_work);
+	eccci_dpmaif_exit(priv);
 	eccci_ccism_exit(priv);
 	if (priv->smem_va) {
 		eccci_smem_unmap_wc(priv->smem_va);
@@ -862,6 +869,7 @@ static void mtk_eccci_boot_work(struct work_struct *work)
 	}
 	if (md_send_hs1)
 		(void)eccci_ccism_init(priv);
+	(void)eccci_dpmaif_init(priv);
 	if (md_load_fw)
 		lret = eccci_load_md1_fw(priv, true);
 	if (!lret && md_let_go) {
@@ -926,6 +934,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		priv->clk_dpmaif = devm_clk_get_optional(&pdev->dev, "infra-dpmaif");
 		priv->irq_ap = platform_get_irq_byname_optional(pdev, "ap_ccif0");
 		priv->irq_wdt = platform_get_irq_byname_optional(pdev, "mdwdt");
+		priv->irq_dpmaif = platform_get_irq_byname_optional(pdev, "dpmaif");
 
 		if (!IS_ERR_OR_NULL(priv->clk_ap) && !IS_ERR_OR_NULL(priv->clk_md))
 			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", priv->irq_ap);
@@ -956,6 +965,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("dpmaif_ro", 0444, priv->dbg_dir, priv, &eccci_dpmaif_ro_fops);
 		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
 		debugfs_create_file("ccism_ro", 0444, priv->dbg_dir, priv, &eccci_ccism_ro_fops);
+		debugfs_create_file("dpmaif_net_ro", 0444, priv->dbg_dir, priv, &eccci_dpmaif_net_ro_fops);
 		debugfs_create_file("ccif0_sram", 0444, priv->dbg_dir, priv, &eccci_ccif0_sram_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}

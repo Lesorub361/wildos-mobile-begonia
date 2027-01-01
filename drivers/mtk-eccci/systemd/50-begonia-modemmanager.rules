@@ -1,0 +1,17 @@
+// Grant the active local phone user (wild) access to ModemManager1 actions
+// (SIM PIN unlock, modem enable/disable, SMS, Voice, CellBroadcast, USSD)
+// matching 49-wildos-apps.rules for NetworkManager.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.ModemManager1.") !== 0)
+        return polkit.Result.NOT_HANDLED;
+    if (subject.local && subject.active)
+        return polkit.Result.YES;
+    try {
+        var state = polkit.spawn(["loginctl", "show-user", subject.user, "--property=State", "--value"]);
+        if (state.trim() === "active")
+            return polkit.Result.YES;
+    } catch (e) {
+        polkit.log("begonia-mm-polkit: " + e);
+    }
+    return polkit.Result.NOT_HANDLED;
+});
