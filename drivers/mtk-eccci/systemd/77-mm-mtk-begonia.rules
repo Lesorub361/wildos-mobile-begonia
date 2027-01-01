@@ -1,0 +1,5 @@
+ACTION!="add|change|move|bind", GOTO="mm_mtk_begonia_end"
+SUBSYSTEM!="tty", GOTO="mm_mtk_begonia_end"
+KERNEL=="ttyMTMD0", ENV{ID_MM_DEVICE_PROCESS}="1", ENV{ID_MM_PORT_TYPE_AT_PRIMARY}="1", ENV{ID_MM_CANDIDATE}="1"
+KERNEL=="ttyMTMD1", ENV{ID_MM_PORT_IGNORE}="1"
+LABEL="mm_mtk_begonia_end"

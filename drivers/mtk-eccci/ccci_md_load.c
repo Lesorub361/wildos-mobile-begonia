@@ -46,24 +46,64 @@ static void eccci_flush_dcache_range(void *addr, size_t len)
 #endif
 }
 
-static bool eccci_is_boot_section(const struct eccci_md_section *s)
+static const struct eccci_md_section *eccci_find_section(const struct eccci_md_image_info *img,
+							 const char *name)
 {
-	if (!s)
-		return false;
-	return strcmp(s->name, "md1rom") == 0 ||
-	       strcmp(s->name, "md1drdi") == 0 ||
-	       strcmp(s->name, "md1dsp") == 0 ||
-	       s->is_cert;
+	uint32_t i;
+
+	for (i = 0; i < img->num_sections; i++) {
+		if (strcmp(img->sections[i].name, name) == 0)
+			return &img->sections[i];
+	}
+	return NULL;
+}
+
+static int eccci_stream_section(struct file *f, const struct eccci_md_section *s,
+				uint64_t copy_len, void *dst_base, uint64_t dst_off,
+				uint64_t mem_size, void *kbuf, struct device *dev)
+{
+	uint64_t rem = copy_len, sec_off = 0;
+
+	if (copy_len > mem_size || dst_off > mem_size - copy_len) {
+		dev_err(dev, "section %s (off=0x%llx len=0x%llx) exceeds mblock-19 (0x%llx)\n",
+			s->name, (unsigned long long)dst_off,
+			(unsigned long long)copy_len, (unsigned long long)mem_size);
+		return -ENOSPC;
+	}
+	while (rem > 0) {
+		size_t chunk = (size_t)min_t(uint64_t, rem, ECCCI_LOAD_CHUNK_SIZE);
+		loff_t pos = (loff_t)(s->data_offset + sec_off);
+		ssize_t nread;
+
+		nread = kernel_read(f, kbuf, chunk, &pos);
+		if (nread <= 0) {
+			int err = (nread < 0) ? (int)nread : -EIO;
+
+			dev_err(dev, "kernel_read failed for %s at +0x%llx (%d)\n",
+				s->name, (unsigned long long)sec_off, err);
+			return err;
+		}
+		memcpy((uint8_t *)dst_base + dst_off + sec_off, kbuf, (size_t)nread);
+		sec_off += (uint64_t)nread;
+		rem -= (uint64_t)nread;
+	}
+	return 0;
 }
 
 int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 {
 	const struct eccci_mem_region *md_mem = &priv->mem[1]; /* mblock-19 */
+	const struct eccci_md_section *s_rom, *s_drdi, *s_dsp;
 	struct file *f;
 	void *kbuf;
 	void *dst_base;
-	uint64_t mem_base, mem_size, write_off = 0;
-	uint32_t i, sec_loaded = 0;
+	uint8_t chdr[512];
+	uint64_t mem_base, mem_size;
+	uint64_t total_md_mem = 0x0f800000ULL;
+	uint64_t rom_drdi_total = 0;
+	uint64_t rom_copy_len, drdi_off = 0, dsp_off = 0x0d800000ULL;
+	uint64_t bytes_loaded = 0;
+	uint32_t sec_loaded = 0;
 	int ret = 0;
 
 	if (!do_load)
@@ -71,6 +111,14 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 
 	if (priv->img.num_sections == 0) {
 		dev_warn(priv->dev, "md_load_fw skipped: no parsed md1img sections\n");
+		return -ENOENT;
+	}
+
+	s_rom = eccci_find_section(&priv->img, "md1rom");
+	s_drdi = eccci_find_section(&priv->img, "md1drdi");
+	s_dsp = eccci_find_section(&priv->img, "md1dsp");
+	if (!s_rom) {
+		dev_err(priv->dev, "md_load_fw: md1rom section not found\n");
 		return -ENOENT;
 	}
 
@@ -88,6 +136,32 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 		return ret;
 	}
 
+	/* Parse CHECK_HEADER v6 at tail of md1rom for exact drdi/dsp offsets */
+	if (s_rom->size >= sizeof(chdr)) {
+		loff_t cpos = (loff_t)(s_rom->data_offset + s_rom->size - sizeof(chdr));
+
+		if (kernel_read(f, chdr, sizeof(chdr), &cpos) == sizeof(chdr) &&
+		    memcmp(chdr, "CHECK_HEADER", 12) == 0) {
+			uint32_t ver, md_sz, img_sz, d_off;
+
+			memcpy(&ver, chdr + 0x0c, 4);
+			memcpy(&md_sz, chdr + 0xac, 4);
+			memcpy(&img_sz, chdr + 0xb0, 4);
+			memcpy(&d_off, chdr + 0xb8, 4);
+			if (md_sz >= 0x02000000U && md_sz <= mem_size)
+				total_md_mem = md_sz;
+			if (img_sz >= 0x00100000U && img_sz < total_md_mem)
+				rom_drdi_total = img_sz;
+			if (d_off >= 0x02000000U && d_off < total_md_mem)
+				dsp_off = d_off;
+			dev_info(priv->dev,
+				 "CHECK_HEADER v%u: total=0x%llx rom+drdi=0x%llx dsp_off=0x%llx\n",
+				 ver, (unsigned long long)total_md_mem,
+				 (unsigned long long)rom_drdi_total,
+				 (unsigned long long)dsp_off);
+		}
+	}
+
 	dst_base = memremap(mem_base, mem_size, MEMREMAP_WB);
 	if (!dst_base)
 		dst_base = memremap(mem_base, mem_size, MEMREMAP_WT);
@@ -100,62 +174,71 @@ int eccci_load_md1_fw(struct eccci_priv *priv, bool do_load)
 		goto out_close;
 	}
 
-	for (i = 0; i < priv->img.num_sections; i++) {
-		const struct eccci_md_section *s = &priv->img.sections[i];
-		uint64_t rem, sec_off;
+	/* Place md1rom at +0x0, md1drdi at rom_drdi_total - drdi_size, md1dsp at dsp_off */
+	if (s_drdi && rom_drdi_total > s_drdi->size) {
+		drdi_off = rom_drdi_total - s_drdi->size;
+		rom_copy_len = min(s_rom->size, drdi_off);
+	} else {
+		rom_copy_len = s_rom->size;
+		drdi_off = ALIGN(rom_copy_len, 16ULL);
+	}
 
-		if (!eccci_is_boot_section(s))
-			continue;
+	ret = eccci_stream_section(f, s_rom, rom_copy_len, dst_base, 0, mem_size, kbuf, priv->dev);
+	if (ret)
+		goto out_unmap;
+	memcpy(&priv->fw_first_word0, dst_base, 4);
+	memcpy(&priv->fw_first_word1, (uint8_t *)dst_base + 4, 4);
+	bytes_loaded += rom_copy_len;
+	sec_loaded++;
 
-		/* Place payload sequentially inside mblock-19 (16-byte aligned) */
-		write_off = ALIGN(write_off, 16ULL);
-		if (s->size > mem_size || write_off > mem_size - s->size) {
-			dev_err(priv->dev, "section %s exceeds mblock-19 bounds\n", s->name);
-			ret = -ENOSPC;
+	if (s_drdi) {
+		ret = eccci_stream_section(f, s_drdi, s_drdi->size, dst_base, drdi_off,
+					   mem_size, kbuf, priv->dev);
+		if (ret)
 			goto out_unmap;
-		}
-
-		rem = s->size;
-		sec_off = 0;
-		while (rem > 0) {
-			size_t chunk = (size_t)min_t(uint64_t, rem, ECCCI_LOAD_CHUNK_SIZE);
-			loff_t pos = (loff_t)(s->data_offset + sec_off);
-			ssize_t nread;
-
-			nread = kernel_read(f, kbuf, chunk, &pos);
-			if (nread <= 0) {
-				ret = (nread < 0) ? (int)nread : -EIO;
-				dev_err(priv->dev, "kernel_read failed for %s at +0x%llx (%d)\n",
-					s->name, (unsigned long long)sec_off, ret);
-				goto out_unmap;
-			}
-			memcpy((uint8_t *)dst_base + write_off + sec_off, kbuf, (size_t)nread);
-			sec_off += (uint64_t)nread;
-			rem -= (uint64_t)nread;
-		}
-
-		if (sec_loaded == 0) {
-			uint32_t w0 = 0, w1 = 0;
-
-			memcpy(&w0, (uint8_t *)dst_base + write_off, sizeof(w0));
-			memcpy(&w1, (uint8_t *)dst_base + write_off + 4, sizeof(w1));
-
-			priv->fw_first_word0 = w0;
-			priv->fw_first_word1 = w1;
-		}
-
-		write_off += s->size;
+		bytes_loaded += s_drdi->size;
 		sec_loaded++;
 	}
 
-	eccci_flush_dcache_range(dst_base, (size_t)write_off);
+	/* Zero BSS between end of md1drdi and md1dsp so warm reload starts clean */
+	{
+		uint64_t bss_start = ALIGN(s_drdi ? (drdi_off + s_drdi->size) : rom_copy_len, 64ULL);
+		uint64_t bss_end = min(dsp_off, mem_size);
+
+		if (bss_end > bss_start) {
+			memset((uint8_t *)dst_base + bss_start, 0, (size_t)(bss_end - bss_start));
+			eccci_flush_dcache_range((uint8_t *)dst_base + bss_start,
+						 (size_t)(bss_end - bss_start));
+		}
+	}
+
+	if (s_dsp) {
+		ret = eccci_stream_section(f, s_dsp, s_dsp->size, dst_base, dsp_off,
+					   mem_size, kbuf, priv->dev);
+		if (ret)
+			goto out_unmap;
+		eccci_flush_dcache_range((uint8_t *)dst_base + dsp_off, (size_t)s_dsp->size);
+		bytes_loaded += s_dsp->size;
+		sec_loaded++;
+
+		if (total_md_mem > dsp_off + s_dsp->size) {
+			uint64_t tail_off = dsp_off + s_dsp->size;
+			uint64_t tail_len = min(total_md_mem, mem_size) - tail_off;
+
+			memset((uint8_t *)dst_base + tail_off, 0, (size_t)tail_len);
+			eccci_flush_dcache_range((uint8_t *)dst_base + tail_off, (size_t)tail_len);
+		}
+	}
+
+	eccci_flush_dcache_range(dst_base, (size_t)(s_drdi ? (drdi_off + s_drdi->size) : rom_copy_len));
 	wmb();
 	priv->fw_loaded = (sec_loaded > 0);
-	priv->fw_bytes_loaded = write_off;
+	priv->fw_bytes_loaded = bytes_loaded;
 	priv->fw_sections_loaded = sec_loaded;
 	dev_info(priv->dev,
-		 "loaded %u MD1 boot sections (%llu bytes) into mblock-19 @ 0x%llx (w0=0x%08x w1=0x%08x)\n",
-		 sec_loaded, (unsigned long long)write_off,
+		 "loaded %u MD1 sections (rom@0+0x%llx drdi@0x%llx dsp@0x%llx) into mblock-19 @ 0x%llx (w0=0x%08x w1=0x%08x)\n",
+		 sec_loaded, (unsigned long long)rom_copy_len,
+		 (unsigned long long)drdi_off, (unsigned long long)dsp_off,
 		 (unsigned long long)mem_base,
 		 priv->fw_first_word0, priv->fw_first_word1);
 

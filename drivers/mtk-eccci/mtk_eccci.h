@@ -30,7 +30,7 @@
 #endif
 
 #define MTK_ECCCI_DRV_NAME		"mtk_eccci"
-#define MTK_ECCCI_STAGE			"stage1-safe-probe"
+#define MTK_ECCCI_STAGE			"stage48-modem-ready"
 
 /* Standard MediaTek MTK_IMG_HDR constants */
 #define MTK_IMG_HDR_MAGIC		0x58881688U
@@ -111,10 +111,14 @@ struct eccci_mem_region {
 	bool        matches_map;
 };
 
+struct platform_device;
+
 struct eccci_priv {
 	struct device             *dev;
+	struct platform_device    *pdev;
 	struct mutex               lock;
 	struct dentry             *dbg_dir;
+	struct delayed_work        boot_work;
 	enum eccci_md_state        md_state;
 	bool                       read_only;
 	bool                       dt_matched;

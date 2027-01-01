@@ -599,11 +599,18 @@ static int mtk_eccci_enable_hw(struct eccci_priv *priv, struct platform_device *
 					 bv);
 				eccci_set_md_srcclkena(false, &sb, &sa);
 				pm_runtime_put_sync(&pdev->dev);
-				msleep(100);
+				msleep(150);
 				ret = pm_runtime_resume_and_get(&pdev->dev);
 				if (ret < 0) {
 					dev_err(&pdev->dev, "cold-cycle resume failed: %d\n", ret);
 					return ret;
+				}
+				bvec = ioremap(MT6785_MD_BOOT_VECTOR_EN, 4);
+				if (bvec) {
+					dev_info(&pdev->dev,
+						 "MD_BOOT_VECTOR_EN after cold-cycle: 0x%x\n",
+						 readl(bvec));
+					iounmap(bvec);
 				}
 			}
 		}
@@ -832,6 +839,60 @@ static void mtk_eccci_disable_hw(struct eccci_priv *priv, struct platform_device
 	}
 }
 
+static void mtk_eccci_boot_work(struct work_struct *work)
+{
+	struct eccci_priv *priv = container_of(to_delayed_work(work),
+					       struct eccci_priv, boot_work);
+	struct platform_device *pdev = priv->pdev;
+	int hw_ret, lret = 0;
+
+	if (!pdev || !md_pwr_enable)
+		return;
+
+	hw_ret = mtk_eccci_enable_hw(priv, pdev);
+	if (hw_ret) {
+		dev_warn(&pdev->dev, "md_pwr_enable failed: %d\n", hw_ret);
+		return;
+	}
+	if (md_srcclkena_enable) {
+		uint32_t b = 0, a = 0;
+
+		if (eccci_set_md_srcclkena(true, &b, &a) == 0)
+			dev_info(&pdev->dev, "MD_SRCCLKENA on: 0x%08x -> 0x%08x\n", b, a);
+	}
+	if (md_send_hs1)
+		(void)eccci_ccism_init(priv);
+	if (md_load_fw)
+		lret = eccci_load_md1_fw(priv, true);
+	if (!lret && md_let_go) {
+		(void)eccci_md1_let_go(priv, true);
+		if (md_poll_only && priv->ap_ccif_base) {
+			uint32_t w;
+
+			for (w = 0; w < 200; w++) {
+				uint32_t r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
+
+				if (r & (1U << MT6785_D2H_SRAM)) {
+					uint32_t j;
+
+					for (j = 0; j < MT6785_CCIF_SRAM_SIZE; j += 4) {
+						uint32_t v = readl(priv->ap_ccif_base + APCCIF_CHDATA + j);
+
+						memcpy(&priv->sram_rx_buf[j], &v, 4);
+					}
+					priv->sram_rx_count++;
+					writel(r, priv->ap_ccif_base + APCCIF_ACK);
+					dev_info(priv->dev, "POLL HS1 captured rchnum=0x%08x\n", r);
+					if (md_send_hs1)
+						schedule_work(&priv->hs1_work);
+					break;
+				}
+				msleep(10);
+			}
+		}
+	}
+}
+
 static int mtk_eccci_probe(struct platform_device *pdev)
 {
 	struct eccci_priv *priv;
@@ -841,12 +902,14 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	priv->dev = &pdev->dev;
+	priv->pdev = pdev;
 	priv->read_only = true;
 	priv->dt_matched = (pdev->dev.of_node != NULL);
 	priv->md_state = ECCCI_STATE_SAFE_PROBE;
 	priv->md1img_path = md1img_path;
 	mutex_init(&priv->lock);
 	INIT_WORK(&priv->hs1_work, mtk_eccci_hs1_work);
+	INIT_DELAYED_WORK(&priv->boot_work, mtk_eccci_boot_work);
 	atomic_set(&priv->ccif0_irq_count, 0);
 	atomic_set(&priv->wdt_irq_count, 0);
 	platform_set_drvdata(pdev, priv);
@@ -868,53 +931,14 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 			dev_info(&pdev->dev, "DT CCIF0 clocks bound (irq_ap=%d)\n", priv->irq_ap);
 		pm_runtime_enable(&pdev->dev);
 
-		if (md_pwr_enable) {
-			int hw_ret = mtk_eccci_enable_hw(priv, pdev);
-
-			if (hw_ret) {
-				dev_warn(&pdev->dev, "md_pwr_enable failed: %d\n", hw_ret);
-			} else if (md_srcclkena_enable) {
-				uint32_t b = 0, a = 0;
-
-				if (eccci_set_md_srcclkena(true, &b, &a) == 0)
-					dev_info(&pdev->dev, "MD_SRCCLKENA on: 0x%08x -> 0x%08x\n", b, a);
-			}
-			if (!hw_ret) {
-				int lret = 0;
-
-				if (md_send_hs1)
-					(void)eccci_ccism_init(priv);
-				if (md_load_fw)
-					lret = eccci_load_md1_fw(priv, true);
-				if (!lret && md_let_go) {
-					(void)eccci_md1_let_go(priv, true);
-					if (md_poll_only && priv->ap_ccif_base) {
-						uint32_t w;
-
-						for (w = 0; w < 200; w++) {
-							uint32_t r = readl(priv->ap_ccif_base + APCCIF_RCHNUM);
-
-							if (r & (1U << MT6785_D2H_SRAM)) {
-								uint32_t j;
-
-								for (j = 0; j < MT6785_CCIF_SRAM_SIZE; j += 4) {
-									uint32_t v = readl(priv->ap_ccif_base + APCCIF_CHDATA + j);
-
-									memcpy(&priv->sram_rx_buf[j], &v, 4);
-								}
-								priv->sram_rx_count++;
-								writel(r, priv->ap_ccif_base + APCCIF_ACK);
-								dev_info(priv->dev, "POLL HS1 captured rchnum=0x%08x\n", r);
-								if (md_send_hs1)
-									schedule_work(&priv->hs1_work);
-								break;
-							}
-							msleep(10);
-						}
-					}
-				}
-			}
-		}
+		/*
+		 * Defer MD1 power-on/cold-cycle until after probe() returns so the
+		 * driver core releases its probe pm_runtime reference and our
+		 * pm_runtime_put_sync() cleanly powers off LK's warm MD1 state on
+		 * the very first insmod/modprobe.
+		 */
+		if (md_pwr_enable)
+			schedule_delayed_work(&priv->boot_work, msecs_to_jiffies(50));
 	}
 
 	priv->dbg_dir = debugfs_create_dir(MTK_ECCCI_DRV_NAME, NULL);
@@ -948,6 +972,7 @@ static void mtk_eccci_remove(struct platform_device *pdev)
 	struct eccci_priv *priv = platform_get_drvdata(pdev);
 
 	if (priv && priv->dt_matched) {
+		cancel_delayed_work_sync(&priv->boot_work);
 		mtk_eccci_disable_hw(priv, pdev);
 		pm_runtime_disable(&pdev->dev);
 	}

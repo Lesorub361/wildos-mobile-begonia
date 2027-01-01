@@ -1,0 +1,15 @@
+[Unit]
+Description=Redmi Note 8 Pro (begonia) MediaTek MT6785 MD1 Cellular Modem
+After=local-fs.target systemd-udev-settle.service
+Before=ModemManager.service NetworkManager.service
+Wants=ModemManager.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=60
+ExecStart=/usr/local/bin/begonia-modem-start.sh
+ExecStop=/usr/local/bin/begonia-modem-stop.sh
+
+[Install]
+WantedBy=multi-user.target
