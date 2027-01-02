@@ -283,6 +283,9 @@ _RE_CSCB = re.compile(
 _RE_COMMA_SPACE = re.compile(
     rb'(\+(?:CPMS|CNMI|CLIP|CSCS|CSMS|CMTI|CMT|CMGL|CMGR|CLCC):[^\r\n]*)'
 )
+_RE_CLIP_INTL = re.compile(
+    rb'(\+CLIP:\s*)"([0-9]+)"\s*,\s*145\b'
+)
 _RE_CLCC_LINE = re.compile(
     rb'(\+CLCC:\s*)(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^,\r\n]*?)\s*,\s*(\d+))?[^\r\n]*'
 )
@@ -304,7 +307,11 @@ def _norm_clcc(m):
     idx, d, st, mode, mpty, num, ntype = m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7), m.group(8)
     base = b"+CLCC: " + b",".join((idx, d, st, mode, mpty))
     if num is not None and ntype is not None:
-        return base + b"," + num.strip() + b"," + ntype
+        n = num.strip()
+        # Type 145 = international: ensure leading '+' inside quotes so callbacks & contact lookup match
+        if ntype == b"145" and len(n) >= 3 and n.startswith(b'"') and n.endswith(b'"') and not n.startswith(b'"+'):
+            n = b'"+' + n[1:]
+        return base + b"," + n + b"," + ntype
     return base
 
 
@@ -336,9 +343,12 @@ def normalize_mtk_at(data: bytes) -> bytes:
     data = _RE_REG_URC.sub(rb'\1\2,"\3","\4",\5', data)
     # +CSCB: <mode>,"<mids>","<dcss>",<extra> -> 3 fields
     data = _RE_CSCB.sub(rb'\1', data)
-    # +CLCC: normalize MediaTek spaces & extra trailing fields down to strict 3GPP 5/7-field format
+    # +CLCC: normalize MediaTek spaces, international '+' prefix & extra trailing fields
     if b"+CLCC:" in data:
         data = _RE_CLCC_LINE.sub(_norm_clcc, data)
+    # +CLIP: ensure international (type 145) caller ID includes leading '+'
+    if b"+CLIP:" in data:
+        data = _RE_CLIP_INTL.sub(rb'\1"+\2",145', data)
     # Strip MTK spaces after commas in +CPMS/+CNMI/+CLIP/+CSCS/+CSMS/+CMTI/+CMT/+CMGL/+CMGR/+CLCC lines
     data = _RE_COMMA_SPACE.sub(lambda m: m.group(1).replace(b", ", b","), data)
     return data
@@ -396,6 +406,9 @@ def preinit_modem(at_fd: int, erat: int = 1):
         ("AT+ESLP=0", 0.8),
         ("AT+EDALLOW=1", 0.8),
         (f"AT+ERAT={erat}", 1.5),
+        ("AT+CEMODE=1", 0.8),
+        ("AT+CEVDP=1", 0.8),
+        ("AT+EIMSPS=0", 0.8),
         ("AT+EAIC=3", 0.8),
         ("AT+CLIP=1", 0.8),
         ("AT+CRC=1", 0.8),
