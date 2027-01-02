@@ -30,6 +30,8 @@
 #include <linux/seq_file.h>
 #include <linux/sysfs.h>
 #include <linux/slab.h>
+#include <linux/string.h>
+#include <linux/uaccess.h>
 #include <linux/mutex.h>
 
 #include "mt6785_modem_hw.h"
@@ -402,6 +404,44 @@ static ssize_t eccci_rescan_write(struct file *file, const char __user *buf,
 	(void)eccci_refresh_md1img(priv);
 	return count;
 }
+
+static ssize_t eccci_dpmaif_if_id_read(struct file *file, char __user *ubuf,
+				       size_t count, loff_t *ppos)
+{
+	struct eccci_priv *priv = file_inode(file)->i_private;
+	char buf[16];
+	int len = scnprintf(buf, sizeof(buf), "%u\n", eccci_dpmaif_get_if_id(priv));
+
+	return simple_read_from_buffer(ubuf, count, ppos, buf, len);
+}
+
+static ssize_t eccci_dpmaif_if_id_write(struct file *file, const char __user *ubuf,
+					size_t count, loff_t *ppos)
+{
+	struct eccci_priv *priv = file_inode(file)->i_private;
+	char buf[16];
+	uint8_t val = 0;
+	int ret;
+
+	if (count == 0 || count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+	ret = kstrtou8(strim(buf), 10, &val);
+	if (ret)
+		return ret;
+	ret = eccci_dpmaif_set_if_id(priv, val);
+	return ret ? ret : (ssize_t)count;
+}
+
+static const struct file_operations eccci_dpmaif_if_id_fops = {
+	.owner  = THIS_MODULE,
+	.open   = simple_open,
+	.read   = eccci_dpmaif_if_id_read,
+	.write  = eccci_dpmaif_if_id_write,
+	.llseek = default_llseek,
+};
 
 static const struct file_operations eccci_rescan_fops = {
 	.owner = THIS_MODULE,
@@ -966,6 +1006,7 @@ static int mtk_eccci_probe(struct platform_device *pdev)
 		debugfs_create_file("md_load_ro", 0444, priv->dbg_dir, priv, &eccci_md_load_ro_fops);
 		debugfs_create_file("ccism_ro", 0444, priv->dbg_dir, priv, &eccci_ccism_ro_fops);
 		debugfs_create_file("dpmaif_net_ro", 0444, priv->dbg_dir, priv, &eccci_dpmaif_net_ro_fops);
+		debugfs_create_file("dpmaif_if_id", 0600, priv->dbg_dir, priv, &eccci_dpmaif_if_id_fops);
 		debugfs_create_file("ccif0_sram", 0444, priv->dbg_dir, priv, &eccci_ccif0_sram_fops);
 		debugfs_create_file("rescan", 0200, priv->dbg_dir, priv, &eccci_rescan_fops);
 	}

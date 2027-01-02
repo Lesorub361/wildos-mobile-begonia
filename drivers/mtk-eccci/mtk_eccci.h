@@ -30,7 +30,7 @@
 #endif
 
 #define MTK_ECCCI_DRV_NAME		"mtk_eccci"
-#define MTK_ECCCI_STAGE			"stage49-dpmaif-ccmni"
+#define MTK_ECCCI_STAGE			"stage50-lte-aud"
 
 /* Standard MediaTek MTK_IMG_HDR constants */
 #define MTK_IMG_HDR_MAGIC		0x58881688U
@@ -186,6 +186,8 @@ int eccci_ccism_dump_ro(struct seq_file *m, struct eccci_priv *priv);
 int eccci_dpmaif_init(struct eccci_priv *priv);
 void eccci_dpmaif_exit(struct eccci_priv *priv);
 int eccci_dpmaif_dump_ro(struct seq_file *m, struct eccci_priv *priv);
+int eccci_dpmaif_set_if_id(struct eccci_priv *priv, uint8_t if_id);
+uint8_t eccci_dpmaif_get_if_id(struct eccci_priv *priv);
 
 #endif /* __KERNEL__ */
 

@@ -12,6 +12,7 @@
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/fs.h>
+#include <linux/ioctl.h>
 #include <linux/io.h>
 #include <linux/kfifo.h>
 #include <linux/miscdevice.h>
@@ -51,6 +52,8 @@
 #define CCCI_CH_CONTROL_TX		1U
 #define CCCI_CH_SYSTEM_RX		2U
 #define CCCI_CH_SYSTEM_TX		3U
+#define CCCI_CH_PCM_RX			4U
+#define CCCI_CH_PCM_TX			5U
 #define CCCI_CH_UART2_RX		10U
 #define CCCI_CH_UART2_TX		12U
 #define CCCI_CH_FS_RX			14U
@@ -59,6 +62,15 @@
 #define CCCI_CH_RPC_TX			33U
 #define CCCI_CH_STATUS_RX		67U
 #define CCCI_CH_STATUS_TX		68U
+
+/* RAW_AUDIO NC SMEM window (matches ccci_md_load.c AUDIO_RAW_SHARE_MEMORY) */
+#define CCISM_SMEM_OFF_AUDIO		0x0001B000U
+#define CCISM_SMEM_SIZE_AUDIO		0x0000D000U
+
+/* Standard CCCI audio ioctls */
+#define CCCI_IOC_MAGIC			'C'
+#define CCCI_IOC_GET_MD_STATE		_IOR(CCCI_IOC_MAGIC, 1, unsigned int)
+#define CCCI_IOC_GET_RAW_AUD_SIZE	_IOR(CCCI_IOC_MAGIC, 100, unsigned int)
 
 #define CCCI_HDR_SIZE			16U
 #define CCCI_HDR_CH_MASK		0x0000FFFFU
@@ -130,6 +142,7 @@ struct eccci_ccism {
 	bool stopping;
 
 	struct mutex ccif_tx_lock;
+	struct mutex q0_send_lock;
 	struct mutex q_tx_lock[CCISM_QUEUE_NUM];
 	void __iomem *gpio_base;
 
@@ -151,6 +164,9 @@ struct eccci_ccism {
 	uint32_t sys_rx_cnt;
 	uint32_t status_rx_cnt;
 	uint32_t ex_rx_cnt;
+	uint32_t aud_rx_cnt;
+	uint32_t aud_tx_cnt;
+	uint32_t aud_drop_cnt;
 	uint32_t other_rx_cnt;
 
 	/* /dev/ccci_fs0 packet ring */
@@ -162,6 +178,21 @@ struct eccci_ccism {
 	uint32_t fs_tail;
 	uint32_t fs_count;
 	struct fs_pkt_slot *fs_slots;
+
+	/* /dev/ccci_aud (Q0 ch 4/5 speech control) & /dev/ccci_raw_audio (SMEM mmap) */
+	struct miscdevice aud_misc;
+	bool aud_misc_reg;
+	struct mutex aud_rx_lock;
+	wait_queue_head_t aud_wait;
+	uint32_t aud_head;
+	uint32_t aud_tail;
+	uint32_t aud_count;
+	struct fs_pkt_slot *aud_slots;
+
+	struct miscdevice raw_aud_misc;
+	bool raw_aud_misc_reg;
+	uint64_t raw_aud_phy;
+	uint32_t raw_aud_size;
 
 	/* /dev/ccci_at0 byte stream */
 	struct miscdevice at_misc;
@@ -934,7 +965,9 @@ static void ccism_handle_rpc_pkt(struct eccci_ccism *c, const uint8_t *pkt, size
 	}
 }
 
-/* ---- Q0 Control / System / Status Handler ---- */
+static void ccism_push_aud_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_t len);
+
+/* ---- Q0 Control / System / Status / Speech Audio Handler ---- */
 
 static void ccism_handle_q0_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_t len)
 {
@@ -968,9 +1001,13 @@ static void ccism_handle_q0_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_
 		uint8_t hb[CCCI_HDR_SIZE];
 
 		c->status_rx_cnt++;
+		mutex_lock(&c->q0_send_lock);
 		write_ccci_hdr(hb, d0, d1, CCCI_CH_STATUS_TX,
 			       c->q0_tx_seq++, true, res);
 		(void)ccism_ring_send_tx(c, 0, hb, sizeof(hb));
+		mutex_unlock(&c->q0_send_lock);
+	} else if (ch == CCCI_CH_PCM_RX) {
+		ccism_push_aud_pkt(c, pkt, len);
 	} else if (ch == CCCI_CH_SYSTEM_RX) {
 		c->sys_rx_cnt++;
 		dev_info(priv->dev,
@@ -984,6 +1021,211 @@ static void ccism_handle_q0_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_
 				 ch, d0, d1, res, len);
 	}
 }
+
+/* ---- Q0 Speech Audio Packet Ring (/dev/ccci_aud) & SHM (/dev/ccci_raw_audio) ---- */
+
+static void ccism_push_aud_pkt(struct eccci_ccism *c, const uint8_t *pkt, size_t len)
+{
+	uint32_t rx_no;
+
+	if (!c->aud_slots || len < CCCI_HDR_SIZE || len > FS_PKT_MAX_LEN) {
+		c->aud_drop_cnt++;
+		return;
+	}
+	mutex_lock(&c->aud_rx_lock);
+	if (c->aud_count >= FS_PKT_SLOTS) {
+		c->aud_drop_cnt++;
+		mutex_unlock(&c->aud_rx_lock);
+		return;
+	}
+	c->aud_slots[c->aud_tail].len = (uint32_t)len;
+	memcpy(c->aud_slots[c->aud_tail].data, pkt, len);
+	c->aud_tail = (c->aud_tail + 1U) % FS_PKT_SLOTS;
+	c->aud_count++;
+	rx_no = ++c->aud_rx_cnt;
+	mutex_unlock(&c->aud_rx_lock);
+	wake_up_interruptible(&c->aud_wait);
+
+	if (rx_no <= 24U)
+		dev_info(c->priv->dev,
+			 "ccci_aud RX[%u]: len=%zu d0=0x%08x d1=0x%08x res=0x%08x\n",
+			 rx_no, len, rd_le32(pkt, 0x00), rd_le32(pkt, 0x04),
+			 rd_le32(pkt, 0x0c));
+}
+
+static ssize_t ccci_aud_read(struct file *filp, char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, aud_misc);
+	uint32_t plen;
+	int ret;
+
+	for (;;) {
+		mutex_lock(&c->aud_rx_lock);
+		if (c->aud_count > 0)
+			break;
+		mutex_unlock(&c->aud_rx_lock);
+		if (c->stopping)
+			return 0;
+		if (filp->f_flags & O_NONBLOCK)
+			return -EAGAIN;
+		ret = wait_event_interruptible(c->aud_wait,
+					       c->aud_count > 0 || c->stopping);
+		if (ret)
+			return ret;
+	}
+
+	plen = c->aud_slots[c->aud_head].len;
+	if (count < plen) {
+		mutex_unlock(&c->aud_rx_lock);
+		return -EINVAL;
+	}
+	if (copy_to_user(ubuf, c->aud_slots[c->aud_head].data, plen)) {
+		mutex_unlock(&c->aud_rx_lock);
+		return -EFAULT;
+	}
+	c->aud_head = (c->aud_head + 1U) % FS_PKT_SLOTS;
+	c->aud_count--;
+	mutex_unlock(&c->aud_rx_lock);
+	return (ssize_t)plen;
+}
+
+static ssize_t ccci_aud_write(struct file *filp, const char __user *ubuf,
+			      size_t count, loff_t *ppos)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, aud_misc);
+	uint8_t *kbuf;
+	uint32_t w2, tx_no;
+	uint16_t ch, seq;
+	int rc;
+
+	if (count < CCCI_HDR_SIZE || count > FS_PKT_MAX_LEN)
+		return -EINVAL;
+	if (c->stopping)
+		return -ENODEV;
+
+	kbuf = kmalloc(count, GFP_KERNEL);
+	if (!kbuf)
+		return -ENOMEM;
+	if (copy_from_user(kbuf, ubuf, count)) {
+		kfree(kbuf);
+		return -EFAULT;
+	}
+
+	w2 = rd_le32(kbuf, 0x08);
+	ch = (uint16_t)(w2 & CCCI_HDR_CH_MASK);
+	if (ch != CCCI_CH_PCM_TX) {
+		kfree(kbuf);
+		return -EINVAL;
+	}
+
+	mutex_lock(&c->q0_send_lock);
+	seq = c->q0_tx_seq & 0x7FFFU;
+	c->q0_tx_seq = (uint16_t)((c->q0_tx_seq + 1U) & 0x7FFFU);
+	w2 = (w2 & CCCI_HDR_ASSERT_BIT) |
+	     (((uint32_t)seq << CCCI_HDR_SEQ_SHIFT) & CCCI_HDR_SEQ_MASK) |
+	     CCCI_CH_PCM_TX;
+	wr_le32(kbuf, 0x08, w2);
+	rc = ccism_ring_send_tx(c, 0, kbuf, count);
+	if (!rc) {
+		tx_no = ++c->aud_tx_cnt;
+		if (tx_no <= 24U)
+			dev_info(c->priv->dev,
+				 "ccci_aud TX[%u]: len=%zu seq=%u d1=0x%08x res=0x%08x\n",
+				 tx_no, count, seq, rd_le32(kbuf, 0x04),
+				 rd_le32(kbuf, 0x0c));
+	}
+	mutex_unlock(&c->q0_send_lock);
+	kfree(kbuf);
+	return rc ? rc : (ssize_t)count;
+}
+
+static __poll_t ccci_aud_poll(struct file *filp, poll_table *wait)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, aud_misc);
+	__poll_t mask = EPOLLOUT | EPOLLWRNORM;
+
+	poll_wait(filp, &c->aud_wait, wait);
+	if (c->stopping)
+		return EPOLLHUP | EPOLLERR;
+	mutex_lock(&c->aud_rx_lock);
+	if (c->aud_count > 0)
+		mask |= EPOLLIN | EPOLLRDNORM;
+	mutex_unlock(&c->aud_rx_lock);
+	return mask;
+}
+
+static long ccci_aud_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, aud_misc);
+	unsigned int state;
+
+	switch (cmd) {
+	case CCCI_IOC_GET_MD_STATE:
+		state = (c->hs3_ready && !c->stopping) ? 2U : 0U;
+		return put_user(state, (unsigned int __user *)arg);
+	default:
+		return -ENOTTY;
+	}
+}
+
+static const struct file_operations ccci_aud_fops = {
+	.owner          = THIS_MODULE,
+	.open           = nonseekable_open,
+	.read           = ccci_aud_read,
+	.write          = ccci_aud_write,
+	.poll           = ccci_aud_poll,
+	.unlocked_ioctl = ccci_aud_ioctl,
+	.compat_ioctl   = compat_ptr_ioctl,
+};
+
+static long ccci_raw_aud_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, raw_aud_misc);
+	unsigned int val;
+
+	switch (cmd) {
+	case CCCI_IOC_GET_MD_STATE:
+		val = (c->hs3_ready && !c->stopping) ? 2U : 0U;
+		return put_user(val, (unsigned int __user *)arg);
+	case CCCI_IOC_GET_RAW_AUD_SIZE:
+		val = c->raw_aud_size;
+		return put_user(val, (unsigned int __user *)arg);
+	default:
+		return -ENOTTY;
+	}
+}
+
+static int ccci_raw_aud_mmap(struct file *filp, struct vm_area_struct *vma)
+{
+	struct eccci_ccism *c = container_of(filp->private_data,
+					     struct eccci_ccism, raw_aud_misc);
+	unsigned long map_size = vma->vm_end - vma->vm_start;
+	unsigned long avail = PAGE_ALIGN_DOWN(c->raw_aud_size);
+
+	if (!c->raw_aud_phy || !avail)
+		return -ENODEV;
+	if (vma->vm_pgoff != 0 || !map_size || map_size > avail)
+		return -EINVAL;
+
+	vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+	return remap_pfn_range(vma, vma->vm_start,
+			       PFN_DOWN(c->raw_aud_phy),
+			       map_size, vma->vm_page_prot);
+}
+
+static const struct file_operations ccci_raw_aud_fops = {
+	.owner          = THIS_MODULE,
+	.open           = nonseekable_open,
+	.mmap           = ccci_raw_aud_mmap,
+	.unlocked_ioctl = ccci_raw_aud_ioctl,
+	.compat_ioctl   = compat_ptr_ioctl,
+};
 
 /* ---- Q4 FS Packet Push & /dev/ccci_fs0 ---- */
 
@@ -1321,8 +1563,10 @@ int eccci_ccism_dump_ro(struct seq_file *m, struct eccci_priv *priv)
 	seq_printf(m, "at:  rx=%u tx=%u drop=%u fifo=%u seq=%u\n",
 		   c->at_rx_cnt, c->at_tx_cnt, c->at_drop_cnt,
 		   kfifo_len(&c->at_rx_fifo), c->at_tx_seq);
-	seq_printf(m, "q0:  sys=%u status=%u ex=%u other=%u\n",
-		   c->sys_rx_cnt, c->status_rx_cnt, c->ex_rx_cnt, c->other_rx_cnt);
+	seq_printf(m, "q0:  sys=%u status=%u ex=%u aud_rx=%u aud_tx=%u aud_drop=%u aud_q=%u other=%u\n",
+		   c->sys_rx_cnt, c->status_rx_cnt, c->ex_rx_cnt,
+		   c->aud_rx_cnt, c->aud_tx_cnt, c->aud_drop_cnt, c->aud_count,
+		   c->other_rx_cnt);
 
 	if (priv->smem_va) {
 		rmb();
@@ -1387,8 +1631,11 @@ int eccci_ccism_init(struct eccci_priv *priv)
 
 	c->priv = priv;
 	mutex_init(&c->ccif_tx_lock);
+	mutex_init(&c->q0_send_lock);
 	mutex_init(&c->fs_rx_lock);
 	init_waitqueue_head(&c->fs_wait);
+	mutex_init(&c->aud_rx_lock);
+	init_waitqueue_head(&c->aud_wait);
 	spin_lock_init(&c->at_rx_lock);
 	init_waitqueue_head(&c->at_wait);
 	INIT_KFIFO(c->at_rx_fifo);
@@ -1406,7 +1653,8 @@ int eccci_ccism_init(struct eccci_priv *priv)
 	c->rx_buf = kmalloc(CCISM_WORK_BUF_SIZE, GFP_KERNEL);
 	c->tx_buf = kmalloc(CCISM_WORK_BUF_SIZE, GFP_KERNEL);
 	c->fs_slots = vzalloc(sizeof(*c->fs_slots) * FS_PKT_SLOTS);
-	if (!c->rx_buf || !c->tx_buf || !c->fs_slots) {
+	c->aud_slots = vzalloc(sizeof(*c->aud_slots) * FS_PKT_SLOTS);
+	if (!c->rx_buf || !c->tx_buf || !c->fs_slots || !c->aud_slots) {
 		ret = -ENOMEM;
 		goto err_free;
 	}
@@ -1441,8 +1689,40 @@ int eccci_ccism_init(struct eccci_priv *priv)
 	}
 	c->at_misc_reg = true;
 
+	c->aud_misc.minor = MISC_DYNAMIC_MINOR;
+	c->aud_misc.name = "ccci_aud";
+	c->aud_misc.fops = &ccci_aud_fops;
+	c->aud_misc.mode = 0600;
+	ret = misc_register(&c->aud_misc);
+	if (ret) {
+		dev_warn(priv->dev, "misc_register(ccci_aud) failed: %d\n", ret);
+	} else {
+		c->aud_misc_reg = true;
+	}
+
+	{
+		const struct eccci_mem_region *nc = &priv->mem[2]; /* mblock-20-ap_md_nc_smem */
+		uint64_t nc_base = nc->found_in_dt ? nc->actual_base : nc->expected_base;
+		uint64_t nc_size = nc->found_in_dt ? nc->actual_size : nc->expected_size;
+
+		if (nc_base && nc_size >= CCISM_SMEM_OFF_AUDIO + CCISM_SMEM_SIZE_AUDIO) {
+			c->raw_aud_phy = nc_base + CCISM_SMEM_OFF_AUDIO;
+			c->raw_aud_size = CCISM_SMEM_SIZE_AUDIO;
+			c->raw_aud_misc.minor = MISC_DYNAMIC_MINOR;
+			c->raw_aud_misc.name = "ccci_raw_audio";
+			c->raw_aud_misc.fops = &ccci_raw_aud_fops;
+			c->raw_aud_misc.mode = 0600;
+			ret = misc_register(&c->raw_aud_misc);
+			if (ret)
+				dev_warn(priv->dev, "misc_register(ccci_raw_audio) failed: %d\n", ret);
+			else
+				c->raw_aud_misc_reg = true;
+		}
+	}
+
 	priv->ccism = c;
-	dev_info(priv->dev, "CCISM engine ready: /dev/ccci_fs0 (Q4), /dev/ccci_at0 (Q5), in-kernel RPC (Q1), HS3 (Q0)\n");
+	dev_info(priv->dev, "CCISM engine ready: /dev/ccci_fs0 (Q4), /dev/ccci_at0 (Q5), /dev/ccci_aud (Q0 ch4/5), /dev/ccci_raw_audio (0x%x), RPC (Q1), HS3 (Q0)\n",
+		 c->raw_aud_size);
 	return 0;
 
 err_fs:
@@ -1452,6 +1732,7 @@ err_wq:
 err_free:
 	if (c->gpio_base)
 		iounmap(c->gpio_base);
+	vfree(c->aud_slots);
 	vfree(c->fs_slots);
 	kfree(c->tx_buf);
 	kfree(c->rx_buf);
@@ -1468,17 +1749,23 @@ void eccci_ccism_exit(struct eccci_priv *priv)
 	c = priv->ccism;
 	c->stopping = true;
 	wake_up_interruptible(&c->fs_wait);
+	wake_up_interruptible(&c->aud_wait);
 	wake_up_interruptible(&c->at_wait);
 	if (c->wq) {
 		cancel_work_sync(&c->rx_work);
 		destroy_workqueue(c->wq);
 	}
+	if (c->raw_aud_misc_reg)
+		misc_deregister(&c->raw_aud_misc);
+	if (c->aud_misc_reg)
+		misc_deregister(&c->aud_misc);
 	if (c->at_misc_reg)
 		misc_deregister(&c->at_misc);
 	if (c->fs_misc_reg)
 		misc_deregister(&c->fs_misc);
 	if (c->gpio_base)
 		iounmap(c->gpio_base);
+	vfree(c->aud_slots);
 	vfree(c->fs_slots);
 	kfree(c->tx_buf);
 	kfree(c->rx_buf);

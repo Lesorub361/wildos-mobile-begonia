@@ -215,8 +215,11 @@ struct eccci_dpmaif {
 	uint16_t drb_rel_idx;
 	spinlock_t tx_lock;
 
-	/* Net devices ccmni0..1 */
+	/* Net devices ccmni0..1 & dynamic CCMNI channel binding for ccmni0 */
 	struct net_device *ndev[DPMAIF_CCMNI_NUM];
+	atomic_t active_if_id;
+	atomic_t last_rx_ch;
+	atomic_t last_drop_ch;
 
 	/* Polling / IRQ workqueue */
 	struct workqueue_struct *wq;
@@ -404,8 +407,10 @@ static int dpmaif_rx_drain(struct eccci_dpmaif *d, int budget)
 				if (c_bit == 0 && off >= 0 &&
 				    (uint64_t)off + data_len <= bsw->len && data_len > 0) {
 					uint8_t if_id = d->cur_ch_id;
-					struct net_device *ndev;
+					uint8_t act_if = (uint8_t)atomic_read(&d->active_if_id);
+					struct net_device *ndev = NULL;
 
+					atomic_set(&d->last_rx_ch, if_id);
 					skb_reserve(skb, (int)off);
 					skb_put(skb, data_len);
 					skb->ip_summed = CHECKSUM_NONE;
@@ -416,9 +421,14 @@ static int dpmaif_rx_drain(struct eccci_dpmaif *d, int budget)
 					else
 						skb->protocol = htons(ETH_P_IP);
 
-					if (if_id < DPMAIF_CCMNI_NUM && d->ndev[if_id] &&
-					    netif_running(d->ndev[if_id])) {
+					if (if_id == act_if && d->ndev[0] &&
+					    netif_running(d->ndev[0]))
+						ndev = d->ndev[0];
+					else if (if_id < DPMAIF_CCMNI_NUM && d->ndev[if_id] &&
+						 netif_running(d->ndev[if_id]))
 						ndev = d->ndev[if_id];
+
+					if (ndev) {
 						skb->dev = ndev;
 						ndev->stats.rx_packets++;
 						ndev->stats.rx_bytes += data_len;
@@ -426,6 +436,10 @@ static int dpmaif_rx_drain(struct eccci_dpmaif *d, int budget)
 						atomic64_add(data_len, &d->rx_bytes);
 						netif_rx(skb);
 					} else {
+						atomic_set(&d->last_drop_ch, if_id);
+						dev_info_ratelimited(d->dev,
+								     "dpmaif rx drop: pkt_ch=%u active_if=%u len=%u\n",
+								     if_id, act_if, data_len);
 						dev_kfree_skb_any(skb);
 						atomic64_inc(&d->rx_drops);
 					}
@@ -595,10 +609,14 @@ static netdev_tx_t eccci_ccmni_xmit(struct sk_buff *skb, struct net_device *dev)
 	idx1 = ring_next(idx0, 1, DPMAIF_DRB_CNT);
 	d->drb_wr_idx = ring_next(idx0, 2, DPMAIF_DRB_CNT);
 
-	/* DRB 0: MSG descriptor (dtyp=1, c_bit=1, packet_len, channel_id=if_id) */
-	d->drb_va[0][idx0].w0 = DES_DTYP_MSG | (1U << 2) |
-				(((uint32_t)skb->len & 0xFFFFU) << 16);
-	d->drb_va[0][idx0].w1 = ((uint32_t)cp->if_id << 16);
+	/* DRB 0: MSG descriptor (dtyp=1, c_bit=1, packet_len, channel_id=dynamic or cp->if_id) */
+	{
+		uint8_t ch = (cp->if_id == 0) ? (uint8_t)atomic_read(&d->active_if_id) : cp->if_id;
+
+		d->drb_va[0][idx0].w0 = DES_DTYP_MSG | (1U << 2) |
+					(((uint32_t)skb->len & 0xFFFFU) << 16);
+		d->drb_va[0][idx0].w1 = ((uint32_t)ch << 16);
+	}
 	d->drb_sw[idx0].skb = NULL;
 	d->drb_sw[idx0].is_pd = 0;
 
@@ -773,6 +791,9 @@ int eccci_dpmaif_init(struct eccci_priv *priv)
 	d->priv = priv;
 	d->dev = priv->dev;
 	d->irq = priv->irq_dpmaif;
+	atomic_set(&d->active_if_id, 0);
+	atomic_set(&d->last_rx_ch, -1);
+	atomic_set(&d->last_drop_ch, -1);
 	spin_lock_init(&d->tx_lock);
 	INIT_WORK(&d->poll_work, eccci_dpmaif_poll_work);
 	d->last_active_jiffies = jiffies;
@@ -979,6 +1000,28 @@ void eccci_dpmaif_exit(struct eccci_priv *priv)
 	kfree(d);
 }
 
+int eccci_dpmaif_set_if_id(struct eccci_priv *priv, uint8_t if_id)
+{
+	struct eccci_dpmaif *d = priv ? priv->dpmaif : NULL;
+
+	if (!d)
+		return -ENODEV;
+	if (if_id > 20U || if_id == 8U)
+		return -EINVAL;
+	atomic_set(&d->active_if_id, (int)if_id);
+	dev_info(d->dev, "dpmaif ccmni0 active_if_id -> %u\n", if_id);
+	return 0;
+}
+
+uint8_t eccci_dpmaif_get_if_id(struct eccci_priv *priv)
+{
+	struct eccci_dpmaif *d = priv ? priv->dpmaif : NULL;
+
+	if (!d)
+		return 0;
+	return (uint8_t)atomic_read(&d->active_if_id);
+}
+
 int eccci_dpmaif_dump_ro(struct seq_file *m, struct eccci_priv *priv)
 {
 	struct eccci_dpmaif *d = priv->dpmaif;
@@ -987,10 +1030,13 @@ int eccci_dpmaif_dump_ro(struct seq_file *m, struct eccci_priv *priv)
 		seq_puts(m, "dpmaif_net: disabled\n");
 		return 0;
 	}
-	seq_printf(m, "hw_started: %s mode=%s (irq=%d cnt=%lld)\n",
+	seq_printf(m, "hw_started: %s mode=%s (irq=%d cnt=%lld) active_if_id=%d last_rx_ch=%d last_drop_ch=%d\n",
 		   d->hw_started ? "true" : "false",
 		   d->irq_requested ? "irq" : "hrtimer",
-		   d->irq, (long long)atomic64_read(&d->irq_cnt));
+		   d->irq, (long long)atomic64_read(&d->irq_cnt),
+		   atomic_read(&d->active_if_id),
+		   atomic_read(&d->last_rx_ch),
+		   atomic_read(&d->last_drop_ch));
 	seq_printf(m, "rx: pkts=%lld bytes=%lld drops=%lld pit_rd=%u pit_hw_wr=%u bat_wr=%u bat_hw_rd=%u\n",
 		   (long long)atomic64_read(&d->rx_pkts),
 		   (long long)atomic64_read(&d->rx_bytes),

@@ -123,19 +123,41 @@ case "$CMD" in
     APN="$(detect_apn)"
     echo "[begonia-data] Bringing up PDP on APN=${APN} -> ${IFACE}..."
     OUT="$(at_exec "AT;;AT+EDALLOW=1;;AT+CGDCONT=1,\"IP\",\"${APN}\";;AT+CGACT=1,1;;AT+CGPADDR=1;;AT+CGCONTRDP=1")"
+    # If bearer was already active or stale after RAT switch (+CME ERROR: 5847 or missing +EIF),
+    # cleanly recycle CID 1 once so MD1 emits a fresh +EIF: <transIntfId>, ifup with exact if_id.
+    if echo "$OUT" | grep -qE "CME ERROR: 5847|CME ERROR: 5843" || ! echo "$OUT" | grep -q "+EIF:.*ifup"; then
+      echo "[begonia-data] Recycling CID 1 for clean +EIF interface binding..."
+      OUT="$(at_exec "AT+CGACT=0,1;;AT+CGDCONT=1,\"IP\",\"${APN}\";;AT+CGACT=1,1;;AT+CGPADDR=1;;AT+CGCONTRDP=1")"
+    fi
     echo "$OUT"
     IP="$(echo "$OUT" | sed -n 's/.*+CGPADDR: 1,"\([0-9.]*\)".*/\1/p' | head -n 1)"
-    IFID="$(echo "$OUT" | sed -n 's/.*+EIF:[^,]*, *ifup, *1, *[0-9.]*, *\([0-9]*\).*/\1/p' | head -n 1)"
+    if [ -z "$IP" ]; then
+      IP="$(echo "$OUT" | sed -n 's/.*+EIF:[^,]*, *ifup, *[^,]*, *\([0-9.]*\).*/\1/p' | head -n 1)"
+    fi
+    TID="$(echo "$OUT" | sed -n 's/.*+EIF: *\([0-9][0-9]*\), *ifup.*/\1/p' | head -n 1)"
     DNS1="$(echo "$OUT" | sed -n 's/.*+CGCONTRDP: 1,[^,]*,"[^"]*","[^"]*","[^"]*","\([0-9.]*\)".*/\1/p' | head -n 1)"
     DNS2="$(echo "$OUT" | sed -n 's/.*+CGCONTRDP: 1,[^,]*,"[^"]*","[^"]*","[^"]*","[^"]*","\([0-9.]*\)".*/\1/p' | head -n 1)"
-    IFID="${IFID:-0}"
-    IFACE="ccmni${IFID}"
+    if [ -n "$TID" ]; then
+      IFID=$((TID % 100))
+    else
+      IFID=0
+    fi
     if [ -z "$IP" ]; then
       echo "[begonia-data] ERROR: carrier did not assign IPv4"
       exit 1
     fi
+    # Bind ccmni0 dynamically to MD1's allocated DPMAIF channel_id (0..20)
+    if [ -w /sys/kernel/debug/mtk_eccci/dpmaif_if_id ]; then
+      echo "$IFID" > /sys/kernel/debug/mtk_eccci/dpmaif_if_id
+      IFACE="ccmni0"
+    elif [ "$IFID" -le 1 ]; then
+      IFACE="ccmni${IFID}"
+    else
+      IFACE="ccmni0"
+    fi
     ip link set "$IFACE" mtu 1500 up
-    ip addr replace "${IP}/32" dev "$IFACE"
+    ip -4 addr flush dev "$IFACE" 2>/dev/null || true
+    ip addr add "${IP}/32" dev "$IFACE"
     ip route replace default dev "$IFACE" metric 700
     # Configure systemd-resolved DNS on ccmni0 so browsers/apps resolve hostnames with Wi-Fi OFF
     if command -v resolvectl >/dev/null 2>&1; then
@@ -148,9 +170,9 @@ case "$CMD" in
       resolvectl domain "$IFACE" '~.' 2>/dev/null || true
       resolvectl default-route "$IFACE" true 2>/dev/null || true
     fi
-    printf "IFACE=%s\nIP=%s\nDNS1=%s\nDNS2=%s\nAPN=%s\n" \
-      "$IFACE" "$IP" "${DNS1:-1.1.1.1}" "${DNS2:-8.8.8.8}" "$APN" > "$STATE_FILE"
-    echo "[begonia-data] UP: ${IFACE} ip=${IP}/32 dns=${DNS1:-1.1.1.1} ${DNS2:-} apn=${APN} metric=700"
+    printf "IFACE=%s\nIFID=%s\nTID=%s\nIP=%s\nDNS1=%s\nDNS2=%s\nAPN=%s\n" \
+      "$IFACE" "$IFID" "${TID:-0}" "$IP" "${DNS1:-1.1.1.1}" "${DNS2:-8.8.8.8}" "$APN" > "$STATE_FILE"
+    echo "[begonia-data] UP: ${IFACE} (if_id=${IFID}, tid=${TID:-0}) ip=${IP}/32 dns=${DNS1:-1.1.1.1} ${DNS2:-} apn=${APN} metric=700"
     ;;
   down)
     at_exec "AT;;AT+CGACT=0,1" >/dev/null 2>&1 || true
