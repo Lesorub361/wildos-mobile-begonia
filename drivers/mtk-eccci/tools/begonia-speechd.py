@@ -87,8 +87,134 @@ IFACE_PROPS = "org.freedesktop.DBus.Properties"
 ACTIVE_CALL_STATES = {1, 2, 4}  # DIALING, RINGING_OUT, ACTIVE
 
 
+CALLAUDIO_BUS = "org.mobian_project.CallAudio"
+CALLAUDIO_PATH = "/org/mobian_project/CallAudio"
+CALLAUDIO_IFACE = "org.mobian_project.CallAudio"
+ALSA_CARD_NAME = "alsa_card.platform-sound"
+
+
 def log(msg: str):
     print(f"[begonia-speechd] {msg}", flush=True)
+
+
+def run_callaudio_sync():
+    """
+    User-session helper (runs with PipeWire user's UID/GID).
+    Bridges callaudiod 0.1.10 SpeakerState -> PipeWire 1.4.2 split Voice Call
+    profiles ('Voice Call (Earpiece, Mic1)' <-> 'Voice Call (Mic1, Speaker)').
+    """
+    import re
+
+    loop = GLib.MainLoop()
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    state = {"mode": 0, "speaker": 0}
+
+    def get_card_info():
+        try:
+            out = subprocess.check_output(
+                ["pactl", "list", "cards"], text=True, stderr=subprocess.DEVNULL, timeout=3
+            )
+        except Exception:
+            return None, {}
+        in_card = False
+        in_profiles = False
+        active = None
+        avail = {}
+        for raw in out.splitlines():
+            line = raw.rstrip()
+            if line.startswith("Card #"):
+                in_card = False
+                in_profiles = False
+            elif f"Name: {ALSA_CARD_NAME}" in line:
+                in_card = True
+            elif in_card:
+                if line.strip() == "Profiles:":
+                    in_profiles = True
+                elif line.strip().startswith("Active Profile:"):
+                    in_profiles = False
+                    active = line.split("Active Profile:", 1)[1].strip()
+                elif line.strip().startswith("Ports:"):
+                    in_profiles = False
+                elif in_profiles:
+                    m = re.match(r"^\s+([^:]+):\s+.*available:\s+(yes|no)", line)
+                    if m:
+                        avail[m.group(1).strip()] = m.group(2) == "yes"
+        return active, avail
+
+    def sync_profile():
+        if state["mode"] != 1:
+            return
+        active, avail = get_card_info()
+        if not avail:
+            return
+        if state["speaker"] == 1:
+            prefs = [
+                "Voice Call (Headset, Speaker)",
+                "Voice Call (Mic1, Speaker)",
+            ]
+        else:
+            prefs = [
+                "Voice Call (Headphones, Headset)",
+                "Voice Call (Headphones, Mic1)",
+                "Voice Call (Earpiece, Headset)",
+                "Voice Call (Earpiece, Mic1)",
+            ]
+        target = next((p for p in prefs if avail.get(p)), None)
+        if target and target != active:
+            log(f"callaudio-sync: mode=1 speaker={state['speaker']} -> profile '{target}'")
+            try:
+                subprocess.run(
+                    ["pactl", "set-card-profile", ALSA_CARD_NAME, target],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
+            except Exception as e:
+                log(f"callaudio-sync: set-card-profile failed: {e}")
+
+    def read_initial():
+        try:
+            res = bus.call_sync(
+                CALLAUDIO_BUS, CALLAUDIO_PATH, IFACE_PROPS, "GetAll",
+                GLib.Variant("(s)", (CALLAUDIO_IFACE,)),
+                None, Gio.DBusCallFlags.NONE, 2000, None,
+            )
+            props = res.unpack()[0]
+            if "AudioMode" in props:
+                state["mode"] = int(props["AudioMode"])
+            if "SpeakerState" in props:
+                state["speaker"] = int(props["SpeakerState"])
+            sync_profile()
+        except Exception:
+            pass
+
+    def on_props(_conn, _sender, _path, _iface, _sig, params, _ud):
+        try:
+            iface_name, changed, _inv = params.unpack()
+            if iface_name != CALLAUDIO_IFACE:
+                return
+            dirty = False
+            if "AudioMode" in changed:
+                state["mode"] = int(changed["AudioMode"])
+                dirty = True
+            if "SpeakerState" in changed:
+                state["speaker"] = int(changed["SpeakerState"])
+                dirty = True
+            if dirty:
+                # Tiny delay so callaudiod finishes its own initial SelectMode switch first
+                GLib.timeout_add(80, lambda: (sync_profile(), False)[1])
+        except Exception as e:
+            log(f"callaudio-sync signal error: {e}")
+
+    bus.signal_subscribe(
+        CALLAUDIO_BUS, IFACE_PROPS, "PropertiesChanged", CALLAUDIO_PATH, None,
+        Gio.DBusSignalFlags.NONE, on_props, None,
+    )
+    read_initial()
+    signal.signal(signal.SIGTERM, lambda *_: loop.quit())
+    signal.signal(signal.SIGINT, lambda *_: loop.quit())
+    log("callaudio-sync helper active on session D-Bus")
+    loop.run()
 
 
 def run_amixer(ctl: str, val: str):
@@ -140,9 +266,50 @@ class BegoniaSpeechDaemon:
         self.dl_play = None
         self.ul_rec = None
         self.ul_play = None
+        self.callaudio_proc = None
 
         self.bus = None
         self.loop = GLib.MainLoop()
+
+    def ensure_callaudio_helper(self):
+        if self.callaudio_proc is not None and self.callaudio_proc.poll() is None:
+            return
+        pw = find_pipewire_user()
+        if not pw:
+            return
+        uid, gid, rtdir = pw
+        dbus_sock = os.path.join(rtdir, "bus")
+        if not os.path.exists(dbus_sock):
+            return
+        env = os.environ.copy()
+        env["XDG_RUNTIME_DIR"] = rtdir
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={dbus_sock}"
+
+        def drop_privs():
+            os.setgid(gid)
+            os.setuid(uid)
+
+        try:
+            self.callaudio_proc = subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "--callaudio-sync"],
+                env=env,
+                preexec_fn=drop_privs,
+            )
+            log(f"started callaudio-sync helper (pid={self.callaudio_proc.pid}, uid={uid})")
+        except Exception as e:
+            log(f"failed to start callaudio-sync helper: {e}")
+
+    def stop_callaudio_helper(self):
+        if self.callaudio_proc is not None:
+            try:
+                self.callaudio_proc.terminate()
+                self.callaudio_proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self.callaudio_proc.kill()
+                except Exception:
+                    pass
+            self.callaudio_proc = None
 
     def close_md_fds(self):
         self.stop_audio_bridge()
@@ -618,6 +785,7 @@ class BegoniaSpeechDaemon:
     def _on_tick(self):
         if self.aud_fd < 0:
             self.try_open_md()
+        self.ensure_callaudio_helper()
         self.poll_mm_calls()
         return True
 
@@ -625,11 +793,13 @@ class BegoniaSpeechDaemon:
         self.setup_ctl_sock()
         self.setup_dbus()
         self.try_open_md()
+        self.ensure_callaudio_helper()
         self.poll_mm_calls()
         GLib.timeout_add(1000, self._on_tick)
 
         def handle_stop(*_args):
             self.speech_off()
+            self.stop_callaudio_helper()
             self.close_md_fds()
             if self.ctl_srv:
                 try:
@@ -648,4 +818,7 @@ class BegoniaSpeechDaemon:
 
 
 if __name__ == "__main__":
-    BegoniaSpeechDaemon().run()
+    if "--callaudio-sync" in sys.argv:
+        run_callaudio_sync()
+    else:
+        BegoniaSpeechDaemon().run()

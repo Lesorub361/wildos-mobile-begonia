@@ -74,24 +74,26 @@ def get_nm_gsm_apn(bus) -> str:
     return ""
 
 
-def get_modem_state(bus) -> int:
+def get_modem_info(bus):
+    """Return (state, unlock_required) for the highest-state ModemManager modem."""
     try:
         res = bus.call_sync(
             MM_BUS, MM_PATH, IFACE_OM, "GetManagedObjects",
             None, None, Gio.DBusCallFlags.NONE, 3000, None,
         )
         objs = res.unpack()[0]
-        best = -1
+        best = (-1, 0)
         for _mpath, ifaces in objs.items():
             m = ifaces.get(IFACE_MODEM)
             if not m:
                 continue
             st = int(m.get("State", -1))
-            if st > best:
-                best = st
+            ul = int(m.get("UnlockRequired", 0))
+            if st > best[0]:
+                best = (st, ul)
         return best
     except Exception:
-        return -1
+        return (-1, 0)
 
 
 def ccmni_has_ip() -> bool:
@@ -148,6 +150,8 @@ def main():
     fail_streak = 0
     next_try = 0.0
     last_ppp_check = 0.0
+    locked_unknown_since = 0.0
+    mm_unlock_refreshed = False
 
     while True:
         time.sleep(2.5)
@@ -156,7 +160,25 @@ def main():
             disable_nm_ppp_autoconnect()
             last_ppp_check = now
         wwan_on = get_wwan_enabled(bus)
-        mstate = get_modem_state(bus)
+        mstate, unlock_req = get_modem_info(bus)
+        # Self-heal rare cold-boot race where MM generic plugin marks State=LOCKED (2)
+        # with UnlockRequired=UNKNOWN (0), which makes Sim.SendPin reject valid PINs.
+        if mstate == 2 and unlock_req == 0 and not mm_unlock_refreshed:
+            if locked_unknown_since == 0.0:
+                locked_unknown_since = now
+            elif (now - locked_unknown_since) >= 8.0:
+                mm_unlock_refreshed = True
+                log("ModemManager stuck in LOCKED with UnlockRequired=UNKNOWN -> refreshing ModemManager once")
+                try:
+                    subprocess.run(
+                        ["systemctl", "restart", "ModemManager.service"],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
+                    )
+                except Exception as e:
+                    log(f"ModemManager refresh failed: {e}")
+                continue
+        else:
+            locked_unknown_since = 0.0
         has_ip = ccmni_has_ip()
         sock_ready = os.path.exists(CTRL_SOCK)
 

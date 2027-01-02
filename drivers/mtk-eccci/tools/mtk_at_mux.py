@@ -288,6 +288,8 @@ _MTK_DROP_URCS = (
     b"+EIF:", b"+EWIFIPDNACT:", b"+EPDN:", b"+EDRETRY:",
     b"+CIREPI:", b"+CNEMS1:", b"+EIND:", b"+EOPS:", b"+ECCAUSE:",
     b"+EREJINFO:", b"+EREGINFO:", b"+EIMSCFG:",
+    b"+EUSIM:", b"+ESIMIND:", b"+ESIMECC:", b"+ESMLSTATUS:",
+    b"+EFUN:", b"+ERAT:", b"+EPIN:", b"+ECME:",
 )
 
 
@@ -390,8 +392,11 @@ def preinit_modem(at_fd: int, erat: int = 1):
             print(f"[raw-bridge] USIM ready: {resp.strip()!r}", flush=True)
             break
         time.sleep(0.4)
+    # Allow USIM EF/PIN-retry state to settle before exposing ttyMTMD0 to ModemManager
+    time.sleep(1.0)
+    _wait_at_cmd(at_fd, "AT+CPIN?", timeout=0.8)
     # Drain any trailing startup URCs
-    leftover = drain_read(at_fd, 0.4)
+    leftover = drain_read(at_fd, 0.5)
     if leftover:
         print(f"[raw-bridge] drained post-init URCs ({len(leftover)}B)", flush=True)
 
