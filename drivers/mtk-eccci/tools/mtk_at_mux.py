@@ -281,7 +281,7 @@ _RE_CSCB = re.compile(
     rb'(\+CSCB:\s*\d+,"[^"]*","[^"]*"),\d+'
 )
 _RE_COMMA_SPACE = re.compile(
-    rb'(\+(?:CPMS|CNMI|CLIP|CSCS|CSMS):[^\r\n]*)'
+    rb'(\+(?:CPMS|CNMI|CLIP|CSCS|CSMS|CMTI|CMT|CMGL|CMGR|CLCC):[^\r\n]*)'
 )
 _MTK_DROP_URCS = (
     b"+ECPI:", b"+ESPEECH:", b"+ECSQ:", b"+CEN1:", b"+CEN2:",
@@ -378,6 +378,7 @@ def preinit_modem(at_fd: int, erat: int = 1):
         ("AT+ESLP=0", 0.8),
         ("AT+EDALLOW=1", 0.8),
         (f"AT+ERAT={erat}", 1.5),
+        ("AT+EAIC=3", 0.8),
         ("AT+CLIP=1", 0.8),
         ("AT+CRC=1", 0.8),
         ("AT+COLP=0", 0.8),

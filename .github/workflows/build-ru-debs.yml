@@ -47,15 +47,21 @@ jobs:
             /tmp/wildos-mobile/packages/wild-settings/qml/settings-tree.js \
             /tmp/wildos-mobile/packages/wild-settings/qml/HomePage.qml \
             /tmp/wildos-mobile/packages/wild-keyboard/qml \
-            /tmp/wildos-mobile/packages/wild-keyboard/qml/Layouts.js
+            /tmp/wildos-mobile/packages/wild-keyboard/qml/Layouts.js \
+            /tmp/wildos-mobile/packages/wild-phone/qml/CallScreen.qml \
+            /tmp/wildos-mobile/packages/wild-phone/qml/EmergencyInfo.qml \
+            /tmp/wildos-mobile/packages/wild-phone/qml/SosCountdown.qml \
+            /tmp/wildos-mobile/packages/wild-messages/qml \
+            /tmp/wildos-mobile/packages/wild-contacts/qml
           python3 scripts/patch-wild-shell-sysmon.py /tmp/wildos-mobile/packages/wild-shell
           python3 scripts/patch-wild-ui-redesign.py /tmp/wildos-mobile
+          python3 scripts/patch-wild-telephony.py /tmp/wildos-mobile
 
-      - name: Build wild-ui, wild-shell, wild-settings, wild-keyboard (.deb)
+      - name: Build wild-ui, wild-shell, wild-settings, wild-keyboard, wild-phone, wild-messages, wild-contacts (.deb)
         run: |
           export DEBIAN_FRONTEND=noninteractive
           mkdir -p out_debs
-          for pkg in wild-ui wild-shell wild-settings wild-keyboard; do
+          for pkg in wild-ui wild-shell wild-settings wild-keyboard wild-phone wild-messages wild-contacts; do
             echo "===> Building ${pkg}"
             cd "/tmp/wildos-mobile/packages/${pkg}"
             if [ -f debian/control ]; then
