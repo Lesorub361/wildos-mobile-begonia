@@ -2485,9 +2485,11 @@ function privacy(id) { return PRIVACY[id] === true }
                  any = !objects.isEmpty();
                  if (any) {
                      const QVariantMap modem = objects.first().value("org.freedesktop.ModemManager1.Modem");
+                     const int mstate = modem.value("State").toInt();
                      const uint unlockReq = modem.value("UnlockRequired").toUInt();
                      const QString sp = modem.value("Sim").value<QDBusObjectPath>().path();
-                     if (unlockReq == 2u && !sp.isEmpty() && sp != "/") {
+                     // MediaTek generic MM plugin leaves UnlockRequired==0 (UNKNOWN) while State==2 (LOCKED)
+                     if (!sp.isEmpty() && sp != "/" && (unlockReq == 2u || (mstate == 2 && unlockReq == 0u))) {
                          simPinReq = true;
                          simPath = sp;
                          const QVariant rv = modem.value("UnlockRetries");

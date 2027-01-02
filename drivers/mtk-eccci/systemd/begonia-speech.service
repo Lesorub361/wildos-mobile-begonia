@@ -1,0 +1,13 @@
+[Unit]
+Description=Redmi Note 8 Pro (begonia) MediaTek MD1 Voice Speech & PCM 2 Audio Bridge
+After=begonia-modem.service ModemManager.service
+Wants=begonia-modem.service ModemManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/local/lib/begonia-modem/begonia-speechd.py
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

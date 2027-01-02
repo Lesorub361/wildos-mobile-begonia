@@ -443,6 +443,10 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   if [ -n "$KVER_MOD" ] && [ -f drivers/mtk-eccci/mtk_eccci.ko ] && [ -f drivers/mtk-eccci/omnipha/mtk-at-bridge.ko ]; then
     install -D -m 0644 drivers/mtk-eccci/mtk_eccci.ko "$ROOTFS/usr/lib/modules/${KVER_MOD}/extra/mtk_eccci.ko"
     install -D -m 0644 drivers/mtk-eccci/omnipha/mtk-at-bridge.ko "$ROOTFS/usr/lib/modules/${KVER_MOD}/extra/mtk-at-bridge.ko"
+    if [ -f drivers/mtk-eccci/audio/mt6785-mt6359.ko ]; then
+      install -D -m 0644 drivers/mtk-eccci/audio/mt6785-mt6359.ko "$ROOTFS/usr/lib/modules/${KVER_MOD}/updates/mt6785-mt6359.ko"
+      log "Installed mt6785-mt6359.ko (with MD1 PCM 2 speech BE) into updates/"
+    fi
     if command -v depmod >/dev/null 2>&1; then
       depmod -b "$ROOTFS" "$KVER_MOD" || true
     fi
@@ -450,9 +454,16 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   else
     log "WARNING: prebuilt mtk_eccci.ko/mtk-at-bridge.ko not found; skipping .ko install"
   fi
+  # Install UCM2 Voice Call profile (Earpiece / Speaker / Headphones / Mic1 / Headset for callaudiod)
+  if [ -f drivers/mtk-eccci/audio/ucm2/VoiceCall.conf ]; then
+    install -D -m 0644 drivers/mtk-eccci/audio/ucm2/mt6785-begonia.conf "$ROOTFS/usr/share/alsa/ucm2/MediaTek/mt6785-begonia/mt6785-begonia.conf"
+    install -D -m 0644 drivers/mtk-eccci/audio/ucm2/VoiceCall.conf "$ROOTFS/usr/share/alsa/ucm2/MediaTek/mt6785-begonia/VoiceCall.conf"
+    log "Installed ALSA UCM2 Voice Call profile for MT6785 begonia"
+  fi
   install -D -m 0755 drivers/mtk-eccci/tools/ccci_fsd.py "$ROOTFS/usr/local/lib/begonia-modem/ccci_fsd.py"
   install -D -m 0755 drivers/mtk-eccci/tools/mtk_at_mux.py "$ROOTFS/usr/local/lib/begonia-modem/mtk_at_mux.py"
   install -D -m 0755 drivers/mtk-eccci/tools/begonia-data-daemon.py "$ROOTFS/usr/local/lib/begonia-modem/begonia-data-daemon.py"
+  install -D -m 0755 drivers/mtk-eccci/tools/begonia-speechd.py "$ROOTFS/usr/local/lib/begonia-modem/begonia-speechd.py"
   install -D -m 0755 drivers/mtk-eccci/tools/begonia-data.sh "$ROOTFS/usr/local/bin/begonia-data.sh"
   install -D -m 0755 drivers/mtk-eccci/systemd/begonia-modem-start.sh "$ROOTFS/usr/local/bin/begonia-modem-start.sh"
   install -D -m 0755 drivers/mtk-eccci/systemd/begonia-modem-stop.sh "$ROOTFS/usr/local/bin/begonia-modem-stop.sh"
@@ -461,12 +472,15 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   install -D -m 0644 drivers/mtk-eccci/systemd/mtk-eccci.conf "$ROOTFS/etc/modprobe.d/mtk-eccci.conf"
   install -D -m 0644 drivers/mtk-eccci/systemd/begonia-modem.service "$ROOTFS/etc/systemd/system/begonia-modem.service"
   install -D -m 0644 drivers/mtk-eccci/systemd/begonia-data.service "$ROOTFS/etc/systemd/system/begonia-data.service"
+  install -D -m 0644 drivers/mtk-eccci/systemd/begonia-speech.service "$ROOTFS/etc/systemd/system/begonia-speech.service"
   install -D -m 0644 drivers/mtk-eccci/systemd/10-begonia-modem.conf "$ROOTFS/etc/systemd/system/ModemManager.service.d/10-begonia-modem.conf"
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
   ln -sf /etc/systemd/system/begonia-modem.service \
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-modem.service"
   ln -sf /etc/systemd/system/begonia-data.service \
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-data.service"
+  ln -sf /etc/systemd/system/begonia-speech.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-speech.service"
   if [ -f "$ROOTFS/usr/lib/systemd/system/ModemManager.service" ]; then
     ln -sf /usr/lib/systemd/system/ModemManager.service \
       "$ROOTFS/etc/systemd/system/multi-user.target.wants/ModemManager.service"
