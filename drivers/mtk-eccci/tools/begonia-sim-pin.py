@@ -94,28 +94,28 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
     unlocked = {"ok": False}
 
     css = b"""
-    window { background-color: #0e1015; color: #f4f6fb; }
-    .pin-title { font-size: 20px; font-weight: 700; color: #ffffff; }
-    .pin-sub { font-size: 13px; color: #a7b1c2; }
+    window { background-color: #0b0e16; color: #f4f6fb; }
+    .pin-title { font-size: 21px; font-weight: 700; color: #ffffff; }
+    .pin-sub { font-size: 13px; color: #9ba7be; }
     .pin-err { font-size: 13px; font-weight: 600; color: #ff8f87; }
     entry.pin-entry {
-        background-color: #181c24; color: #ffffff;
-        border: 1px solid rgba(255,255,255,0.14); border-radius: 14px;
-        font-size: 22px; padding: 10px 14px;
+        background-color: #141926; color: #ffffff;
+        border: 1px solid rgba(143,180,255,0.28); border-radius: 16px;
+        font-size: 22px; padding: 12px 16px;
     }
     button.pin-key {
-        background-image: none; background-color: #1b2029; color: #ffffff;
-        border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
-        font-size: 20px; font-weight: 600;
+        background-image: none; background-color: #151b29; color: #ffffff;
+        border: 1px solid rgba(255,255,255,0.10); border-radius: 18px;
+        font-size: 21px; font-weight: 600;
     }
-    button.pin-key:active { background-color: #2c3342; }
+    button.pin-key:active { background-color: #242f47; }
     button.pin-ok {
-        background-image: none; background-color: #8fb4ff; color: #0f1530;
-        border: none; border-radius: 16px; font-size: 17px; font-weight: 700;
+        background-image: none; background-color: #8fb4ff; color: #0c1328;
+        border: none; border-radius: 18px; font-size: 17px; font-weight: 700;
     }
     button.pin-cancel {
-        background-image: none; background-color: rgba(255,255,255,0.07); color: #cfd6e4;
-        border: none; border-radius: 14px; font-size: 14px; padding: 10px;
+        background-image: none; background-color: rgba(255,255,255,0.08); color: #cfd6e4;
+        border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; font-size: 14px; padding: 11px;
     }
     """
     provider = Gtk.CssProvider()
@@ -335,8 +335,25 @@ def show_pin_dialog_gtk4(modem_path: str, sim_path: str, retries: int) -> bool:
     return unlocked["ok"]
 
 
+def is_screen_locked() -> bool:
+    """Return True if Wild OS lock screen is currently active."""
+    try:
+        from gi.repository import Gio
+        sbus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        res = sbus.call_sync(
+            "org.gnome.ScreenSaver",
+            "/org/gnome/ScreenSaver",
+            "org.gnome.ScreenSaver",
+            "GetActive",
+            None, None, Gio.DBusCallFlags.NONE, 2000, None,
+        )
+        return bool(res.unpack()[0])
+    except Exception:
+        return False
+
+
 def main():
-    # Wait for graphical Wayland socket + ModemManager startup
+    # Wait for graphical Wayland socket + unlocked session + ModemManager startup
     prompted_sim = None
     while True:
         info = get_locked_modem()
@@ -349,24 +366,29 @@ def main():
             # User pressed "Later" for this SIM; do not nag until reboot or SIM change
             time.sleep(10.0)
             continue
-        # Ensure Wayland display is available before popping window
+        # Ensure Wayland display is available and lock screen is unlocked before popping dialog
         if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
             xdg = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
             if os.path.exists(os.path.join(xdg, "wayland-0")):
                 os.environ["WAYLAND_DISPLAY"] = "wayland-0"
                 os.environ["XDG_RUNTIME_DIR"] = xdg
+                # Give compositor/wild-shell 2s to finish initial startup
+                time.sleep(2.0)
             else:
                 time.sleep(2.0)
                 continue
+        if is_screen_locked():
+            # Wait cleanly until the user unlocks the phone so the PIN prompt appears on top!
+            time.sleep(1.5)
+            continue
         try:
             ok = show_pin_dialog(mpath, sim_path, retries)
             if not ok:
                 prompted_sim = sim_path
         except Exception as e:
             print(f"[begonia-sim-pin] UI error: {e}", flush=True)
-            # Fallback: open Wild Settings directly if GTK4 is unavailable
-            subprocess.Popen(["wild-settings"])
-            prompted_sim = sim_path
+            time.sleep(3.0)
+            continue
         time.sleep(3.0)
 
 

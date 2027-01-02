@@ -452,6 +452,7 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   fi
   install -D -m 0755 drivers/mtk-eccci/tools/ccci_fsd.py "$ROOTFS/usr/local/lib/begonia-modem/ccci_fsd.py"
   install -D -m 0755 drivers/mtk-eccci/tools/mtk_at_mux.py "$ROOTFS/usr/local/lib/begonia-modem/mtk_at_mux.py"
+  install -D -m 0755 drivers/mtk-eccci/tools/begonia-data-daemon.py "$ROOTFS/usr/local/lib/begonia-modem/begonia-data-daemon.py"
   install -D -m 0755 drivers/mtk-eccci/tools/begonia-sim-pin.py "$ROOTFS/usr/local/bin/begonia-sim-pin.py"
   install -D -m 0755 drivers/mtk-eccci/tools/begonia-data.sh "$ROOTFS/usr/local/bin/begonia-data.sh"
   install -D -m 0755 drivers/mtk-eccci/systemd/begonia-modem-start.sh "$ROOTFS/usr/local/bin/begonia-modem-start.sh"
@@ -460,6 +461,7 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   install -D -m 0644 drivers/mtk-eccci/systemd/50-begonia-modemmanager.rules "$ROOTFS/etc/polkit-1/rules.d/50-begonia-modemmanager.rules"
   install -D -m 0644 drivers/mtk-eccci/systemd/mtk-eccci.conf "$ROOTFS/etc/modprobe.d/mtk-eccci.conf"
   install -D -m 0644 drivers/mtk-eccci/systemd/begonia-modem.service "$ROOTFS/etc/systemd/system/begonia-modem.service"
+  install -D -m 0644 drivers/mtk-eccci/systemd/begonia-data.service "$ROOTFS/etc/systemd/system/begonia-data.service"
   install -D -m 0644 drivers/mtk-eccci/systemd/10-begonia-modem.conf "$ROOTFS/etc/systemd/system/ModemManager.service.d/10-begonia-modem.conf"
   install -D -m 0644 drivers/mtk-eccci/systemd/begonia-sim-pin.service "$ROOTFS/etc/systemd/user/begonia-sim-pin.service"
   mkdir -p "$ROOTFS/etc/systemd/user/default.target.wants"
@@ -468,6 +470,8 @@ if [ -d drivers/mtk-eccci/systemd ]; then
   mkdir -p "$ROOTFS/etc/systemd/system/multi-user.target.wants"
   ln -sf /etc/systemd/system/begonia-modem.service \
     "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-modem.service"
+  ln -sf /etc/systemd/system/begonia-data.service \
+    "$ROOTFS/etc/systemd/system/multi-user.target.wants/begonia-data.service"
   if [ -f "$ROOTFS/usr/lib/systemd/system/ModemManager.service" ]; then
     ln -sf /usr/lib/systemd/system/ModemManager.service \
       "$ROOTFS/etc/systemd/system/multi-user.target.wants/ModemManager.service"

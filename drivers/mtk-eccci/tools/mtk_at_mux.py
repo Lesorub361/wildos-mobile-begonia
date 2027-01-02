@@ -14,6 +14,7 @@ import argparse
 import os
 import re
 import select
+import socket
 import sys
 import time
 
@@ -368,9 +369,51 @@ def preinit_modem(at_fd: int, erat: int = 1):
         print(f"[raw-bridge] drained post-init URCs ({len(leftover)}B)", flush=True)
 
 
+def _exec_ctrl_client(at_fd: int, conn: socket.socket):
+    """Execute one or more AT commands received on /run/begonia-at.sock atomically."""
+    try:
+        conn.settimeout(2.0)
+        req = b""
+        while len(req) < 8192:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            req += chunk
+            if b"\n" in req:
+                break
+        text = req.decode("latin1", "replace").strip()
+        if not text:
+            return
+        # Support either ';;' separated batch or newline separated commands
+        parts = []
+        for line in text.replace("\r", "\n").split("\n"):
+            for sub in line.split(";;"):
+                s = sub.strip()
+                if s:
+                    parts.append(s)
+        out_chunks = []
+        for cmd in parts:
+            wt = 8.0 if "CGACT=1" in cmd.upper() else 2.5
+            resp = _wait_at_cmd(at_fd, cmd, timeout=wt)
+            out_chunks.append(f"=== {cmd} ===\n{resp.decode('latin1', 'replace').strip()}\n".encode("utf-8"))
+        conn.sendall(b"".join(out_chunks))
+    except Exception as e:
+        try:
+            conn.sendall(f"ERROR: {e}\n".encode("utf-8"))
+        except OSError:
+            pass
+    finally:
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+
 def run_raw_bridge(dev_path: str, bridge_path: str, trace: bool = False,
-                   do_init: bool = False, erat: int = 1, ready_file: str = ""):
-    """Direct raw-AT bidirectional bridge: /dev/ccci_at0 <-> /dev/mtk-at-bridge0 (/dev/ttyMTMD0)."""
+                   do_init: bool = False, erat: int = 1, ready_file: str = "",
+                   ctrl_sock: str = "/run/begonia-at.sock"):
+    """Direct raw-AT bidirectional bridge: /dev/ccci_at0 <-> /dev/mtk-at-bridge0 (/dev/ttyMTMD0),
+    with a root-only Unix control socket for zero-interruption DPMAIF data bringup."""
     while not os.path.exists(dev_path):
         time.sleep(0.1)
     at_fd = os.open(dev_path, os.O_RDWR | os.O_NONBLOCK)
@@ -384,6 +427,22 @@ def run_raw_bridge(dev_path: str, bridge_path: str, trace: bool = False,
     while not os.path.exists(bridge_path):
         time.sleep(0.1)
     br_fd = os.open(bridge_path, os.O_RDWR | os.O_NONBLOCK)
+
+    ctrl_srv = None
+    if ctrl_sock:
+        try:
+            if os.path.exists(ctrl_sock):
+                os.unlink(ctrl_sock)
+            ctrl_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            ctrl_srv.bind(ctrl_sock)
+            os.chmod(ctrl_sock, 0o600)
+            ctrl_srv.listen(4)
+            ctrl_srv.setblocking(False)
+            print(f"[raw-bridge] control socket listening on {ctrl_sock}", flush=True)
+        except OSError as e:
+            print(f"[raw-bridge] WARNING: failed to bind {ctrl_sock}: {e}", flush=True)
+            ctrl_srv = None
+
     print(f"[raw-bridge] {dev_path} (fd={at_fd}) <-> {bridge_path} (fd={br_fd}) trace={trace}", flush=True)
     if ready_file:
         try:
@@ -396,11 +455,49 @@ def run_raw_bridge(dev_path: str, bridge_path: str, trace: bool = False,
     tx_ts = 0.0
     rx_buf = bytearray()
     rx_ts = 0.0
+    mm_busy_until = 0.0
+    pending_ctrl = None
+    pending_ctrl_since = 0.0
+
+    def _forward_mm_to_md(payload: bytes, now_ts: float):
+        nonlocal mm_busy_until
+        # Block serial PPP dial (ATD*99...) so ModemManager/NM never hijacks ttyMTMD0;
+        # hardware DPMAIF (ccmni0) carries mobile IPv4 packets instead. Voice calls (ATD...;) pass through.
+        upper = payload.strip().upper()
+        if upper.startswith(b"ATD*99") or upper.startswith(b"ATDT*99"):
+            if trace:
+                print(f"[{now_ts-t0:6.2f}s] BLOCKED PPP dial {payload!r} -> NO CARRIER", flush=True)
+            _write_all(br_fd, b"\r\nNO CARRIER\r\n")
+            return
+        if trace:
+            print(f"[{now_ts-t0:6.2f}s] MM->MD ({len(payload)}B): {payload!r}", flush=True)
+        mm_busy_until = now_ts + 0.35
+        _write_all(at_fd, payload)
+
+    def _forward_md_to_mm(raw: bytes, now_ts: float):
+        nonlocal mm_busy_until
+        norm = normalize_mtk_at(raw)
+        if trace:
+            print(f"[{now_ts-t0:6.2f}s] MD->MM ({len(norm)}B): {norm!r}", flush=True)
+        if b"\nOK\r" in norm or b"\nERROR\r" in norm or b"+CME ERROR" in norm or b"+CMS ERROR" in norm:
+            mm_busy_until = 0.0
+        _write_all(br_fd, norm)
+
     while True:
-        timeout = 0.015 if (tx_buf or rx_buf) else 0.5
-        r, _, _ = select.select([at_fd, br_fd], [], [], timeout)
+        watch = [at_fd, br_fd]
+        if ctrl_srv is not None and pending_ctrl is None:
+            watch.append(ctrl_srv)
+        timeout = 0.015 if (tx_buf or rx_buf or pending_ctrl is not None) else 0.5
+        r, _, _ = select.select(watch, [], [], timeout)
         now = time.monotonic()
         for fd in r:
+            if ctrl_srv is not None and fd is ctrl_srv:
+                try:
+                    pending_ctrl, _ = ctrl_srv.accept()
+                    pending_ctrl_since = now
+                except OSError:
+                    pass
+                continue
             try:
                 chunk = os.read(fd, 4096)
             except OSError:
@@ -413,33 +510,30 @@ def run_raw_bridge(dev_path: str, bridge_path: str, trace: bool = False,
                 if b"\r" in tx_buf or b"\n" in tx_buf or b"\x1a" in tx_buf or len(tx_buf) >= 256:
                     payload = bytes(tx_buf)
                     tx_buf.clear()
-                    if trace:
-                        print(f"[{now-t0:6.2f}s] MM->MD ({len(payload)}B): {payload!r}", flush=True)
-                    _write_all(at_fd, payload)
+                    _forward_mm_to_md(payload, now)
             else:
                 rx_buf.extend(chunk)
                 rx_ts = now
                 if b"\n" in rx_buf or len(rx_buf) >= 512:
                     raw = bytes(rx_buf)
                     rx_buf.clear()
-                    norm = normalize_mtk_at(raw)
-                    if trace:
-                        print(f"[{now-t0:6.2f}s] MD->MM ({len(norm)}B): {norm!r}", flush=True)
-                    _write_all(br_fd, norm)
+                    _forward_md_to_mm(raw, now)
         # Flush partial buffers after 15 ms idle
         if tx_buf and (now - tx_ts) >= 0.015:
             payload = bytes(tx_buf)
             tx_buf.clear()
-            if trace:
-                print(f"[{now-t0:6.2f}s] MM->MD ({len(payload)}B): {payload!r}", flush=True)
-            _write_all(at_fd, payload)
+            _forward_mm_to_md(payload, now)
         if rx_buf and (now - rx_ts) >= 0.015:
             raw = bytes(rx_buf)
             rx_buf.clear()
-            norm = normalize_mtk_at(raw)
-            if trace:
-                print(f"[{now-t0:6.2f}s] MD->MM ({len(norm)}B): {norm!r}", flush=True)
-            _write_all(br_fd, norm)
+            _forward_md_to_mm(raw, now)
+        # Service pending control-socket request once ModemManager AT channel is idle
+        if pending_ctrl is not None and not tx_buf and not rx_buf:
+            if now >= mm_busy_until or (now - pending_ctrl_since) >= 1.5:
+                conn = pending_ctrl
+                pending_ctrl = None
+                _exec_ctrl_client(at_fd, conn)
+                mm_busy_until = 0.0
 
 
 def main():
@@ -452,6 +546,7 @@ def main():
     ap.add_argument("--init", action="store_true")
     ap.add_argument("--erat", type=int, default=1)
     ap.add_argument("--ready-file", default="")
+    ap.add_argument("--ctrl-sock", default="/run/begonia-at.sock")
     ap.add_argument("--pin", default="")
     ap.add_argument("--bridges", nargs="+", default=["/dev/mtk-at-bridge0", "/dev/mtk-at-bridge1"])
     args = ap.parse_args()
@@ -463,6 +558,7 @@ def main():
             do_init=args.init,
             erat=args.erat,
             ready_file=args.ready_file,
+            ctrl_sock=args.ctrl_sock,
         )
     elif args.bridge:
         run_bridge(args.dev, args.bridges)

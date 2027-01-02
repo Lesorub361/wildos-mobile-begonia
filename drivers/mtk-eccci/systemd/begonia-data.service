@@ -1,0 +1,13 @@
+[Unit]
+Description=Redmi Note 8 Pro (begonia) Automatic MT6785 DPMAIF (ccmni0) Mobile Data Controller
+After=begonia-modem.service ModemManager.service NetworkManager.service
+Wants=begonia-modem.service ModemManager.service NetworkManager.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -u /usr/local/lib/begonia-modem/begonia-data-daemon.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
