@@ -283,6 +283,13 @@ _RE_CSCB = re.compile(
 _RE_COMMA_SPACE = re.compile(
     rb'(\+(?:CPMS|CNMI|CLIP|CSCS|CSMS|CMTI|CMT|CMGL|CMGR|CLCC):[^\r\n]*)'
 )
+_RE_CLCC_LINE = re.compile(
+    rb'(\+CLCC:\s*)(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([^,\r\n]*?)\s*,\s*(\d+))?[^\r\n]*'
+)
+_VOICE_SMS_LOG_KEYS = (
+    b"RING", b"+CRING:", b"+CLIP:", b"+CLCC:", b"+CMTI:", b"+CMT:",
+    b"+CMGR:", b"+CMGL:", b"+EAIC:", b"+CMS ERROR",
+)
 _MTK_DROP_URCS = (
     b"+ECPI:", b"+ESPEECH:", b"+ECSQ:", b"+CEN1:", b"+CEN2:",
     b"+EIF:", b"+EWIFIPDNACT:", b"+EPDN:", b"+EDRETRY:",
@@ -293,8 +300,16 @@ _MTK_DROP_URCS = (
 )
 
 
+def _norm_clcc(m):
+    idx, d, st, mode, mpty, num, ntype = m.group(2), m.group(3), m.group(4), m.group(5), m.group(6), m.group(7), m.group(8)
+    base = b"+CLCC: " + b",".join((idx, d, st, mode, mpty))
+    if num is not None and ntype is not None:
+        return base + b"," + num.strip() + b"," + ntype
+    return base
+
+
 def normalize_mtk_at(data: bytes) -> bytes:
-    """Normalize MediaTek MOLY.LR13 extended CREG/CGREG/CEREG/CSCB/SMS responses to 3GPP TS 27.007."""
+    """Normalize MediaTek MOLY.LR13 extended CREG/CGREG/CEREG/CSCB/CLCC/SMS responses to 3GPP TS 27.007."""
     if b"+" not in data:
         return data
     # Drop noisy MediaTek-only URCs that can break ModemManager voice/SMS parsers
@@ -321,7 +336,10 @@ def normalize_mtk_at(data: bytes) -> bytes:
     data = _RE_REG_URC.sub(rb'\1\2,"\3","\4",\5', data)
     # +CSCB: <mode>,"<mids>","<dcss>",<extra> -> 3 fields
     data = _RE_CSCB.sub(rb'\1', data)
-    # Strip MTK spaces after commas in +CPMS/+CNMI/+CLIP/+CSCS/+CSMS lines
+    # +CLCC: normalize MediaTek spaces & extra trailing fields down to strict 3GPP 5/7-field format
+    if b"+CLCC:" in data:
+        data = _RE_CLCC_LINE.sub(_norm_clcc, data)
+    # Strip MTK spaces after commas in +CPMS/+CNMI/+CLIP/+CSCS/+CSMS/+CMTI/+CMT/+CMGL/+CMGR/+CLCC lines
     data = _RE_COMMA_SPACE.sub(lambda m: m.group(1).replace(b", ", b","), data)
     return data
 
@@ -512,6 +530,8 @@ def run_raw_bridge(dev_path: str, bridge_path: str, trace: bool = False,
         norm = normalize_mtk_at(raw)
         if trace:
             print(f"[{now_ts-t0:6.2f}s] MD->MM ({len(norm)}B): {norm!r}", flush=True)
+        elif any(k in raw for k in _VOICE_SMS_LOG_KEYS):
+            print(f"[{now_ts-t0:6.2f}s] VOICE/SMS raw={raw!r} norm={norm!r}", flush=True)
         if b"\nOK\r" in norm or b"\nERROR\r" in norm or b"+CME ERROR" in norm or b"+CMS ERROR" in norm:
             mm_busy_until = 0.0
         _write_all(br_fd, norm)

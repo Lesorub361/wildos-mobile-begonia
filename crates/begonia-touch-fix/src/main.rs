@@ -450,7 +450,58 @@ impl State {
     }
 }
 
+fn detect_panel_mismatch() -> Option<String> {
+    // Hardware panel detected by MediaTek LK bootloader is exported in DT chosen/atag,videolfb
+    // (e.g. "tianma_fhd_nt36672a_dsi_vdo_lcm_drv" or "csot_fhd_nt36672a_dsi_vdo_lcm_drv").
+    let lcm_raw = fs::read("/proc/device-tree/chosen/atag,videolfb").ok()?;
+    let lcm = String::from_utf8_lossy(&lcm_raw).to_lowercase();
+    let hw = if lcm.contains("tianma") {
+        "tianma"
+    } else if lcm.contains("csot") {
+        "csot"
+    } else {
+        return None;
+    };
+
+    let fw_raw = fs::read("/proc/device-tree/soc/spi@11019000/touchscreen@0/firmware-name").ok()?;
+    let fw_name = String::from_utf8_lossy(&fw_raw)
+        .trim_end_matches('\0')
+        .trim()
+        .to_string();
+    let dt_panel = if fw_name.contains("tianma") {
+        "tianma"
+    } else if fw_name.contains("csot") {
+        "csot"
+    } else {
+        return None;
+    };
+
+    if hw == dt_panel {
+        return Some(format!(
+            "native panel/firmware match ({hw} hardware + {fw_name}) — split-Y workaround not needed"
+        ));
+    }
+
+    // Also detect userspace firmware override (e.g., Tianma FW copied onto CSOT FW path).
+    let cur_fw = format!("/lib/firmware/{fw_name}.zst");
+    let hw_fw = format!("/lib/firmware/novatek/nt36672a_begonia_{hw}.bin.zst");
+    if let (Ok(a), Ok(b)) = (fs::read(&cur_fw), fs::read(&hw_fw)) {
+        if a == b {
+            return Some(format!(
+                "firmware file {cur_fw} already matches native {hw} panel — split-Y workaround not needed"
+            ));
+        }
+    }
+
+    None
+}
+
 fn main() {
+    if let Some(reason) = detect_panel_mismatch() {
+        eprintln!("begonia-touch-fix (Rust): {reason}; exiting cleanly");
+        std::process::exit(0);
+    }
+
     let mut dev_path = None;
     for _ in 0..30 {
         dev_path = find_touch_dev("spi1.0");

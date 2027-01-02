@@ -123,7 +123,32 @@ def emit(u, typ, code, val):
     os.write(u, struct.pack(EV_FMT, 0, 0, typ, code, val))
 
 
+def detect_native_match():
+    try:
+        lcm = open("/proc/device-tree/chosen/atag,videolfb", "rb").read().decode("latin1", "ignore").lower()
+        hw = "tianma" if "tianma" in lcm else ("csot" if "csot" in lcm else None)
+        if not hw:
+            return None
+        fw = open("/proc/device-tree/soc/spi@11019000/touchscreen@0/firmware-name", "rb").read().decode("latin1", "ignore").strip("\x00\r\n ")
+        dt = "tianma" if "tianma" in fw else ("csot" if "csot" in fw else None)
+        if dt == hw:
+            return f"native {hw} panel matches DTB ({fw})"
+        cur_p = f"/lib/firmware/{fw}.zst"
+        hw_p = f"/lib/firmware/novatek/nt36672a_begonia_{hw}.bin.zst"
+        if os.path.exists(cur_p) and os.path.exists(hw_p):
+            if open(cur_p, "rb").read() == open(hw_p, "rb").read():
+                return f"{cur_p} already matches native {hw} firmware"
+    except OSError:
+        pass
+    return None
+
+
 def main():
+    reason = detect_native_match()
+    if reason:
+        print(f"begonia-touch-fix: {reason}; split-Y hack not needed, exiting cleanly", flush=True)
+        sys.exit(0)
+
     dev_path = None
     for _ in range(30):
         dev_path = find_touch_dev("spi1.0")

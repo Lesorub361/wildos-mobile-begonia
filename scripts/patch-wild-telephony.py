@@ -199,6 +199,7 @@ private slots:
 
     QTimer m_endLinger;
     uint m_ringId = 0;
+    uint m_missedNotifId = 0;
     QSqlDatabase m_histDb;
     QVariantList m_history;
     int m_missedCount = 0;
@@ -485,19 +486,25 @@ void Calls::notifyMissedCall(const QString &displayName, const QString &number)
     auto msg = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
         QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+    const QString title = m_missedCount > 1
+        ? QStringLiteral("Пропущенные вызовы (%1)").arg(m_missedCount)
+        : QStringLiteral("Пропущенный вызов");
     const QString body = displayName.isEmpty() || displayName == number
         ? number
         : QStringLiteral("%1 (%2)").arg(displayName, number);
     msg << QStringLiteral("Телефон")
-        << uint(0)
+        << m_missedNotifId
         << QStringLiteral("org.wildos.Phone")
-        << QStringLiteral("Пропущенный вызов")
+        << title
         << body
         << QStringList{QStringLiteral("default"), QStringLiteral("Открыть")}
         << QVariantMap{{QStringLiteral("desktop-entry"), QStringLiteral("org.wildos.Phone")},
                        {QStringLiteral("category"), QStringLiteral("call.missed")}}
         << -1;
-    QDBusConnection::sessionBus().call(msg, QDBus::NoBlock);
+    const QDBusReply<uint> r = QDBusConnection::sessionBus().call(msg, QDBus::Block, 1500);
+    if (r.isValid()) {
+        m_missedNotifId = r.value();
+    }
 }
 
 void Calls::recordCurrentCall()
@@ -513,15 +520,39 @@ void Calls::recordCurrentCall()
     const qint64 ts = m_callStartSec > 0 ? m_callStartSec : QDateTime::currentSecsSinceEpoch();
     const QString cname = lookupContactName(m_number);
 
-    QSqlQuery q(m_histDb);
-    q.prepare(QStringLiteral("INSERT INTO calls (number, name, direction, time, duration, seen) VALUES (?, ?, ?, ?, ?, ?)"));
-    q.addBindValue(m_number);
-    q.addBindValue(cname);
-    q.addBindValue(dir);
-    q.addBindValue(ts);
-    q.addBindValue(dur);
-    q.addBindValue(seen);
-    q.exec();
+    // Deduplicate rapid repeated missed-call rings for the same incoming call within 25 seconds.
+    bool updated = false;
+    if (dir == QLatin1String("missed")) {
+        QSqlQuery check(m_histDb);
+        check.prepare(QStringLiteral(
+            "SELECT id, time FROM calls WHERE number = ? AND direction = 'missed' ORDER BY id DESC LIMIT 1"));
+        check.addBindValue(m_number);
+        if (check.exec() && check.next()) {
+            const int prevId = check.value(0).toInt();
+            const qint64 prevTs = check.value(1).toLongLong();
+            if (ts - prevTs <= 25 && ts >= prevTs) {
+                QSqlQuery upd(m_histDb);
+                upd.prepare(QStringLiteral("UPDATE calls SET time = ?, name = ?, seen = 0 WHERE id = ?"));
+                upd.addBindValue(ts);
+                upd.addBindValue(cname);
+                upd.addBindValue(prevId);
+                upd.exec();
+                updated = true;
+            }
+        }
+    }
+
+    if (!updated) {
+        QSqlQuery q(m_histDb);
+        q.prepare(QStringLiteral("INSERT INTO calls (number, name, direction, time, duration, seen) VALUES (?, ?, ?, ?, ?, ?)"));
+        q.addBindValue(m_number);
+        q.addBindValue(cname);
+        q.addBindValue(dir);
+        q.addBindValue(ts);
+        q.addBindValue(dur);
+        q.addBindValue(seen);
+        q.exec();
+    }
 
     refreshHistory();
     if (dir == QLatin1String("missed")) {
@@ -566,6 +597,14 @@ void Calls::markHistorySeen()
     if (!m_histDb.isOpen()) return;
     QSqlQuery q(m_histDb);
     q.exec(QStringLiteral("UPDATE calls SET seen = 1 WHERE seen = 0"));
+    if (m_missedNotifId != 0) {
+        auto close = QDBusMessage::createMethodCall(
+            QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("/org/freedesktop/Notifications"),
+            QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("CloseNotification"));
+        close << m_missedNotifId;
+        QDBusConnection::sessionBus().call(close, QDBus::NoBlock);
+        m_missedNotifId = 0;
+    }
     if (m_missedCount > 0) refreshHistory();
 }
 
@@ -1203,9 +1242,9 @@ Item {
             height: Theme.u(62)
             Repeater {
                 model: [
-                    { idx: 0, title: "Клавиатура", sym: "⌨" },
-                    { idx: 1, title: "Журнал", sym: "◷" },
-                    { idx: 2, title: "Контакты", sym: "☺" }
+                    { idx: 0, title: "Клавиатура", icon: "apps" },
+                    { idx: 1, title: "Журнал", icon: "timer" },
+                    { idx: 2, title: "Контакты", icon: "person" }
                 ]
                 delegate: Item {
                     required property var modelData
@@ -1214,12 +1253,13 @@ Item {
                     height: parent.height
                     Column {
                         anchors.centerIn: parent
-                        spacing: Theme.u(2)
-                        Label {
+                        spacing: Theme.u(4)
+                        Icon {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: modelData.sym
-                            size: 19
-                            color: active ? Theme.accent : Theme.textSecondary
+                            name: modelData.icon
+                            size: 20
+                            color: modelData.idx === 1 && Calls.missedCount > 0 && !active
+                                   ? "#ff5c63" : (active ? Theme.accent : Theme.textSecondary)
                         }
                         Label {
                             anchors.horizontalCenter: parent.horizontalCenter
