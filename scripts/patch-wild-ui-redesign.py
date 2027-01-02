@@ -1082,8 +1082,8 @@ Card {
         """        Text {
             visible: home.editing && home.dragKey === ""
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Theme.u(home.dockTop - 28)""",
-        "wild-shell Home.qml edit hint cleanly above dock pill",
+            y: Theme.u(home.dotsY - 24)""",
+        "wild-shell Home.qml edit hint cleanly above page dots and dock pill",
     )
     replace_exact(
         home_qml,
@@ -1245,7 +1245,7 @@ Rectangle {
         if ((dist > Theme.u(80) || v > Theme.u(350)) && v > -Theme.u(300)) all.closeRequested()
     }
 
-    color: Theme.dark ? Qt.rgba(9 / 255, 11 / 255, 18 / 255, 0.93) : Qt.rgba(244 / 255, 246 / 255, 251 / 255, 0.96)
+    color: Theme.dark ? Qt.rgba(9 / 255, 11 / 255, 18 / 255, 0.985) : Qt.rgba(244 / 255, 246 / 255, 251 / 255, 0.985)
     visible: offset < height
     y: offset
     onShownChanged: {
@@ -1940,6 +1940,105 @@ Item {
         "wild-shell LongPressMenu.qml frosted glass card",
     )
 
+    # 2m. AppButton.qml: hide stray RemoveBadge on empty dock slots in Edit Mode
+    app_btn = os.path.join(shell_qml_dir, "AppButton.qml")
+    replace_exact(
+        app_btn,
+        '            visible: button.canRemove && !button.ghost',
+        '            visible: button.canRemove && !button.ghost && button.appKey !== ""',
+        "wild-shell AppButton.qml hide RemoveBadge on empty slots",
+    )
+
+    # 2n. tiles.js: Russian Quick Settings tile labels
+    tiles_js = os.path.join(shell_qml_dir, "tiles.js")
+    write_qml(
+        tiles_js,
+        """
+.pragma library
+
+var TILES = {
+    wifi: { label: "Wi-Fi", glyph: "M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 18.5a1 1 0 1 1 0 2a1 1 0 1 1 0 -2z" },
+    bluetooth: { label: "Bluetooth", glyph: "M7 7l10 10-5 5V2l5 5L7 17" },
+    quiet: { label: "Тишина", glyph: "M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" },
+    torch: { label: "Фонарик", glyph: "M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12zM6 6h12" },
+    camera: { label: "Камера", glyph: "M23 7l-7 5 7 5V7zM3 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-11a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2z" },
+    mic: { label: "Микрофон", glyph: "M12 2h0a3 3 0 0 1 3 3v6a3 3 0 0 1 -3 3h-0a3 3 0 0 1 -3 -3v-6a3 3 0 0 1 3 -3zM5 10a7 7 0 0 0 14 0M12 17v4M8 21h8" },
+    location: { label: "Геолокация", glyph: "M12 22s-7-6.1-7-12a7 7 0 0 1 14 0c0 5.9-7 12-7 12zM12 7.5a2.5 2.5 0 1 1 0 5a2.5 2.5 0 1 1 0 -5z" },
+    hotspot: { label: "Точка доступа", glyph: "M12 10a2 2 0 1 1 0 4a2 2 0 1 1 0 -4zM16.2 7.8a6 6 0 0 1 0 8.4M7.8 16.2a6 6 0 0 1 0-8.4M19 5a10 10 0 0 1 0 14M5 19A10 10 0 0 1 5 5" },
+    data: { label: "Мобильная сеть", glyph: "M7 20V8M3 12l4-4 4 4M17 4v12M13 12l4 4 4-4" },
+    rotate: { label: "Поворот", glyph: "M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5M10 9h4a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z" },
+    airplane: { label: "В самолёте", glyph: "M10.5 21l1.5-1 1.5 1V17l7 2v-2l-7-4.5V5a1.5 1.5 0 0 0-3 0v7.5L3 17v2l7.5-2z" },
+    cast: { label: "Трансляция", glyph: "M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6M2 20h.01" },
+    saver: { label: "Экономия", glyph: "M4 7h14a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2zM22 11v2M7 10v4M11 10v4" },
+    night: { label: "Ночной свет", glyph: "M12 3v1M12 20v1M4.2 4.2l.7.7M19.1 19.1l.7.7M3 12h1M20 12h1M12 8a4 4 0 1 1 0 8a4 4 0 1 1 0 -8z" },
+    record: { label: "Запись экрана", glyph: "M12 3a9 9 0 1 1 0 18a9 9 0 1 1 0 -18zM12 9a3 3 0 1 1 0 6a3 3 0 1 1 0 -6zM12 10.5a1.5 1.5 0 1 1 0 3a1.5 1.5 0 1 1 0 -3z" },
+    scan: { label: "Сканер кода", glyph: "M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 12h10" }
+}
+
+var PRIVACY = { camera: true, mic: true, location: true }
+
+function label(id) { return TILES[id] ? TILES[id].label : id }
+function glyph(id) { return TILES[id] ? TILES[id].glyph : "" }
+function privacy(id) { return PRIVACY[id] === true }
+""",
+        "wild-shell tiles.js Russian quick-settings labels",
+    )
+
+    # 2o. Embed crisp SVG tile icons for htop, begonia-update, foot directly in wild-shell resources
+    shell_pkg_dir = os.path.dirname(shell_qml_dir)
+    icons_dir = os.path.join(shell_pkg_dir, "assets", "icons")
+    os.makedirs(icons_dir, exist_ok=True)
+    write_qml(
+        os.path.join(icons_dir, "sysmon.svg"),
+        """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#10B981"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M10 34h10l5-14 8 28 6-14h15" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+""",
+        "wild-shell assets/icons/sysmon.svg",
+    )
+    write_qml(
+        os.path.join(icons_dir, "begoniaupdate.svg"),
+        """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M32 16v24M22 30l10 10 10-10M18 48h28" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+""",
+        "wild-shell assets/icons/begoniaupdate.svg",
+    )
+    write_qml(
+        os.path.join(icons_dir, "footterm.svg"),
+        """
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M18 24l10 8-10 8M32 42h14" fill="none" stroke="#38BDF8" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+""",
+        "wild-shell assets/icons/footterm.svg",
+    )
+    apps_cpp = os.path.join(shell_pkg_dir, "src", "apps.cpp")
+    replace_exact(
+        apps_cpp,
+        '    {"org.wildos.Maps", "maps"},\n};',
+        '    {"org.wildos.Maps", "maps"},\n'
+        '    {"htop", "sysmon"},\n'
+        '    {"begonia-update", "begoniaupdate"},\n'
+        '    {"foot", "footterm"},\n};',
+        "wild-shell apps.cpp embedded icons for htop, begonia-update, foot",
+    )
+    shell_app_icon = os.path.join(shell_qml_dir, "AppIcon.qml")
+    replace_exact(
+        shell_app_icon,
+        '        tiled: /[?&]tile$/.test(icon.source)',
+        '        tiled: /[?&]tile$/.test(icon.source) || icon.key === "sysmon" || icon.key === "begoniaupdate" || icon.key === "footterm"',
+        "wild-shell AppIcon.qml full-tile custom SVG icons",
+    )
+
 
 # =============================================================================
 # 3. WILD-SETTINGS REDESIGN (Color-coded Badges, Section Headers, Chevrons, RU)
@@ -2213,6 +2312,327 @@ Item {
         with open(tree_store, "w", encoding="utf-8") as f:
             f.write(ts)
         print(f"OK: wild-settings TreeStore.qml Russian summaries ({changed} replacements)")
+
+    # 3d. link.cpp: translate "Not paired" summary string from C++ backend
+    settings_pkg_dir = os.path.dirname(settings_qml_dir)
+    link_cpp = os.path.join(settings_pkg_dir, "src", "link.cpp")
+    if os.path.isfile(link_cpp):
+        replace_exact(
+            link_cpp,
+            'return tr("Not paired");',
+            'return QStringLiteral("Не подключён");',
+            "wild-settings link.cpp Russian Not paired",
+            required=False,
+        )
+
+    # 3e. AboutPage.qml: Complete flagship redesign with Redmi Note 8 Pro hero card,
+    # live hardware & cellular specs, colored squircle badges, 100% Russian.
+    write_qml(
+        os.path.join(settings_qml_dir, "AboutPage.qml"),
+        """
+import QtQuick
+import Wild.Ui
+import WildSettings.Backend
+
+Page {
+    id: page
+    title: qsTr("О телефоне")
+
+    readonly property bool emulator: /QEMU|KVM|Virtual|Bochs|Standard PC/i.test(Device.model)
+    readonly property bool isBegonia: /MT6785|begonia/i.test(Device.model) || /begonia/i.test(Sys.readFile("/etc/hostname"))
+    readonly property string prettyModel: page.emulator ? "Эмулятор"
+        : page.isBegonia ? "Redmi Note 8 Pro"
+        : (Device.model.length > 0 ? Device.model : "Неизвестно")
+    readonly property string osName: Sys.osRelease("NAME") || "Wild OS Mobile"
+    readonly property string osVersion: Sys.osRelease("VERSION") || "0.1 (Alpha)"
+    readonly property string build: Sys.osRelease("BUILD_ID") || Sys.osRelease("IMAGE_VERSION") || Device.wildVersion || "—"
+    readonly property string ramText: {
+        const raw = Sys.readFile("/proc/meminfo") || ""
+        const m = /MemTotal:\\s+(\\d+)\\s+kB/.exec(raw)
+        if (!m) return "6 ГБ"
+        const kb = parseInt(m[1], 10)
+        const gb = Math.round(kb / 1048576)
+        return (gb > 0 ? gb : (kb / 1048576).toFixed(1)) + " ГБ"
+    }
+    readonly property string cellularText: {
+        if (!Mobile.present) return "Модем не найден"
+        if (!Mobile.simPresent) return "Нет SIM-карты"
+        if (Mobile.lock === "pin") return "Требуется PIN SIM"
+        if (Mobile.lock === "puk") return "Требуется PUK SIM"
+        const op = Mobile.operatorName || "Поиск сети..."
+        const nt = Mobile.networkType ? (" · " + Mobile.networkType) : ""
+        return op + nt
+    }
+
+    component Fact: ListRow {
+        iconStyle: "circle"
+        titleWeight: 500
+        chevron: false
+        interactive: false
+        minHeight: 60
+        verticalPadding: 10
+    }
+
+    Gap { size: 12 }
+
+    // Hero Device Card
+    Rectangle {
+        x: Theme.u(16)
+        width: page.width - Theme.u(32)
+        height: heroCol.height + Theme.u(32)
+        radius: Theme.u(24)
+        color: Theme.card
+        border.width: 1
+        border.color: Theme.accentBorder
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.dark ? 0.16 : 0.12) }
+                GradientStop { position: 0.65; color: "transparent" }
+            }
+        }
+
+        Column {
+            id: heroCol
+            x: Theme.u(18)
+            y: Theme.u(16)
+            width: parent.width - Theme.u(36)
+            spacing: Theme.u(12)
+
+            Row {
+                width: parent.width
+                spacing: Theme.u(14)
+
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.u(54)
+                    height: width
+                    radius: Theme.u(16)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.24)
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Qt.lighter(Theme.accent, 1.12) }
+                        GradientStop { position: 1.0; color: Qt.darker(Theme.accent, 1.25) }
+                    }
+                    Icon {
+                        anchors.centerIn: parent
+                        name: "phone"
+                        size: 26
+                        strokeWidth: 2.0
+                        color: Theme.accentInk
+                    }
+                }
+
+                Column {
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - Theme.u(68)
+                    spacing: Theme.u(3)
+
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: page.prettyModel
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.fs(21)
+                        font.weight: Theme.weight(Font.Bold)
+                        font.letterSpacing: -0.015 * Theme.fs(21)
+                    }
+                    Text {
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: page.isBegonia ? "Xiaomi · begonia · MediaTek Helio G90T" : Device.model
+                        color: Theme.textSecondary
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.fs(13)
+                    }
+                }
+            }
+
+            Flow {
+                width: parent.width
+                spacing: Theme.u(8)
+
+                Rectangle {
+                    height: Theme.u(26)
+                    width: osChip.implicitWidth + Theme.u(16)
+                    radius: height / 2
+                    color: Theme.accentSoft
+                    border.width: 1
+                    border.color: Theme.accentBorder
+                    Text {
+                        id: osChip
+                        anchors.centerIn: parent
+                        text: page.osName + " " + page.osVersion
+                        color: Theme.accentText
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.fs(12)
+                        font.weight: Theme.weight(Font.DemiBold)
+                    }
+                }
+                Rectangle {
+                    height: Theme.u(26)
+                    width: kernChip.implicitWidth + Theme.u(16)
+                    radius: height / 2
+                    color: Theme.controlFill
+                    border.width: 1
+                    border.color: Theme.cardBorder
+                    Text {
+                        id: kernChip
+                        anchors.centerIn: parent
+                        text: "Linux " + Device.kernel
+                        color: Theme.textPrimary
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.fs(12)
+                        font.weight: Theme.weight(Font.DemiBold)
+                    }
+                }
+            }
+        }
+    }
+
+    Gap { size: 18 }
+
+    Text {
+        x: Theme.u(22)
+        text: "ЖЕЛЕЗО"
+        color: Theme.textSecondary
+        font.family: Theme.fontUi
+        font.pixelSize: Theme.fs(11)
+        font.weight: Theme.weight(Font.Bold)
+        font.letterSpacing: 0.08 * Theme.fs(11)
+    }
+    Gap { size: 8 }
+
+    Group {
+        Fact {
+            objectName: "about-model"
+            icon: "phone"
+            badgeColor: "#2563EB"
+            title: "Модель"
+            value: page.isBegonia ? "Redmi Note 8 Pro (begonia)" : page.prettyModel
+        }
+        Fact {
+            visible: page.isBegonia
+            icon: "desktop"
+            badgeColor: "#7C3AED"
+            title: "Процессор"
+            value: "Helio G90T (MT6785)"
+        }
+        Fact {
+            visible: page.isBegonia
+            icon: "sun"
+            badgeColor: "#D97706"
+            title: "Графика (GPU)"
+            value: "Mali-G76 MC4"
+        }
+        Fact {
+            icon: "storage"
+            badgeColor: "#059669"
+            title: "Оперативная память"
+            value: page.ramText
+        }
+        Fact {
+            visible: page.isBegonia
+            icon: "apps"
+            badgeColor: "#0891B2"
+            title: "Дисплей"
+            value: "1080 × 2340 · FHD+"
+        }
+    }
+
+    Gap { size: 18 }
+
+    Text {
+        x: Theme.u(22)
+        text: "СИСТЕМА И СВЯЗЬ"
+        color: Theme.textSecondary
+        font.family: Theme.fontUi
+        font.pixelSize: Theme.fs(11)
+        font.weight: Theme.weight(Font.Bold)
+        font.letterSpacing: 0.08 * Theme.fs(11)
+    }
+    Gap { size: 8 }
+
+    Group {
+        Fact {
+            objectName: "about-version"
+            icon: "info"
+            badgeColor: "#3B82F6"
+            title: page.osName
+            value: page.osVersion
+        }
+        Fact {
+            icon: "download"
+            badgeColor: "#6366F1"
+            title: "Сборка"
+            value: page.build
+        }
+        Fact {
+            icon: "settings"
+            badgeColor: "#475569"
+            title: "Ядро Linux"
+            value: Device.kernel
+        }
+        Fact {
+            icon: "network"
+            badgeColor: "#10B981"
+            title: "Мобильная сеть"
+            value: page.cellularText
+        }
+        Fact {
+            icon: "lock"
+            badgeColor: "#F59E0B"
+            title: "Шифрование хранилища"
+            value: Device.encrypted ? "Вкл" : "Выкл"
+        }
+        Fact {
+            icon: "shield"
+            badgeColor: "#0D9488"
+            title: "Статус поддержки"
+            value: page.emulator ? "Отладка" : "Экспериментальная"
+        }
+    }
+
+    Gap { size: 18 }
+
+    Text {
+        x: Theme.u(22)
+        text: "ДОПОЛНИТЕЛЬНО"
+        color: Theme.textSecondary
+        font.family: Theme.fontUi
+        font.pixelSize: Theme.fs(11)
+        font.weight: Theme.weight(Font.Bold)
+        font.letterSpacing: 0.08 * Theme.fs(11)
+    }
+    Gap { size: 8 }
+
+    Group {
+        ListRow {
+            iconStyle: "circle"; icon: "folder"; badgeColor: "#64748B"; titleWeight: 500
+            objectName: "about-legal"
+            title: "Правовая информация"
+            onClicked: page.pageStack.push(Qt.resolvedUrl("LegalPage.qml"))
+        }
+        ListRow {
+            iconStyle: "circle"; icon: "shield"; badgeColor: "#2563EB"; titleWeight: 500
+            title: "От чего защищает Wild OS"
+            onClicked: page.pageStack.push(Qt.resolvedUrl("ProtectionInfoPage.qml"))
+        }
+        ListRow {
+            iconStyle: "circle"; icon: "restart"; badgeColor: "#8B5CF6"; titleWeight: 500
+            title: "Показать приветствие снова"
+            onClicked: page.pageStack.replaceAll(Qt.resolvedUrl("Welcome.qml"), { exitOnFinish: false })
+        }
+    }
+
+    Gap { size: 24 }
+}
+""",
+        "wild-settings AboutPage.qml",
+    )
 
 
 def main():

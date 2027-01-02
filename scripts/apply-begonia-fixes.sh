@@ -121,3 +121,31 @@ if [ -z "$ROOT" ] && command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -f -t /usr/share/icons/Adwaita 2>/dev/null || true
 fi
 echo "OK: synced user app icons into hicolor & Adwaita"
+
+# 8. Install crisp SVG icons for system utilities (htop, begonia-update, foot)
+#    so they never render blank in wild-shell's App Drawer
+ICON_DIR="${ROOT}/usr/share/icons/hicolor/scalable/apps"
+mkdir -p "$ICON_DIR"
+cat > "${ICON_DIR}/htop.svg" << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#10B981"/><stop offset="100%" stop-color="#047857"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M10 34h10l5-14 8 28 6-14h15" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+EOF
+cat > "${ICON_DIR}/system-software-update.svg" << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#3B82F6"/><stop offset="100%" stop-color="#1D4ED8"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M32 16v24M22 30l10 10 10-10M18 48h28" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+EOF
+cat > "${ICON_DIR}/foot.svg" << 'EOF'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#334155"/><stop offset="100%" stop-color="#0F172A"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path d="M18 24l10 8-10 8M32 42h14" fill="none" stroke="#38BDF8" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+EOF
+chmod 0644 "${ICON_DIR}/htop.svg" "${ICON_DIR}/system-software-update.svg" "${ICON_DIR}/foot.svg"
+echo "OK: installed crisp SVG icons for htop, begonia-update, and foot"
