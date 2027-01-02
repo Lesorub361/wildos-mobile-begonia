@@ -55,8 +55,8 @@ def patch_wild_ui(ui_dir):
     readonly property color line: tinted(dark ? "#2d3038" : "#d5d8de", 0.12)""",
         """    readonly property color surface0: tinted(dark ? "#090b10" : "#f3f5fa", 0.03)
     readonly property color surface1: dark ? tinted("#121621", 0.035) : "#ffffff"
-    readonly property color surface2: tinted(dark ? "#181d2b", 0.04) : "#ebeef5"
-    readonly property color surface3: tinted(dark ? "#21283a", 0.04) : "#dfe4ef"
+    readonly property color surface2: dark ? tinted("#181d2b", 0.04) : "#ebeef5"
+    readonly property color surface3: dark ? tinted("#21283a", 0.04) : "#dfe4ef"
     readonly property color line: dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(15 / 255, 17 / 255, 25 / 255, 0.09)""",
         "wild-ui Theme.qml midnight obsidian surfaces",
     )
