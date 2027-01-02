@@ -33,10 +33,10 @@ jobs:
 
       - name: Apply Russian QML translations, Sysmon widget & Obsidian Glass UI redesign
         run: |
-          SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
-          LATEST_TAG="$(git tag --list 'v0.1.0-alpha-*' --sort=-v:refname | head -n1 || true)"
+          SHORT_SHA="$(echo "${GITHUB_SHA:-dev}" | cut -c1-7)"
+          LATEST_TAG="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'v0.1.0-alpha-*' 2>/dev/null | awk -F/ '{print $NF}' | sort -V | tail -n1 || true)"
           if [ -z "$LATEST_TAG" ]; then
-            LATEST_TAG="v0.1.0-alpha-${GITHUB_RUN_NUMBER:-125}"
+            LATEST_TAG="v0.1.0-alpha-126"
           fi
           export BEGONIA_GIT_VERSION="${LATEST_TAG}"
           export BEGONIA_BUILD_ID="${LATEST_TAG} (${SHORT_SHA})"

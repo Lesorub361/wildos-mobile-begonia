@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const STATUS_DIR: &str = "/run/begonia-sysmon";
 const STATUS_TMP: &str = "/run/begonia-sysmon/status.json.tmp";
@@ -94,6 +94,28 @@ fn read_temps() -> (f32, f32, f32) {
     (cpu, gpu, bat)
 }
 
+fn read_net_bytes() -> (u64, u64) {
+    let mut rx = 0u64;
+    let mut tx = 0u64;
+    if let Ok(content) = fs::read_to_string("/proc/net/dev") {
+        for line in content.lines().skip(2) {
+            let Some((iface, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let name = iface.trim();
+            if name == "lo" || name == "p2p0" || name.starts_with("dummy") {
+                continue;
+            }
+            let cols: Vec<&str> = rest.split_whitespace().collect();
+            if cols.len() >= 9 {
+                rx = rx.saturating_add(cols[0].parse::<u64>().unwrap_or(0));
+                tx = tx.saturating_add(cols[8].parse::<u64>().unwrap_or(0));
+            }
+        }
+    }
+    (rx, tx)
+}
+
 fn read_app_scopes() -> Vec<(String, u64)> {
     let mut apps = Vec::new();
     let base = "/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice";
@@ -132,12 +154,23 @@ fn fmt_hist(h: &VecDeque<u64>) -> String {
 fn main() {
     let _ = fs::create_dir_all(STATUS_DIR);
     let mut prev_cpu = read_cpu_times();
+    let mut prev_net = read_net_bytes();
+    let mut prev_ts = Instant::now();
     let mut cpu_hist = VecDeque::with_capacity(HISTORY_LEN);
     let mut gpu_hist = VecDeque::with_capacity(HISTORY_LEN);
     let mut ram_hist = VecDeque::with_capacity(HISTORY_LEN);
 
     loop {
         thread::sleep(Duration::from_secs(1));
+        let now = Instant::now();
+        let dt = now.duration_since(prev_ts).as_secs_f64().max(0.2);
+        prev_ts = now;
+
+        let cur_net = read_net_bytes();
+        let net_rx_bps = ((cur_net.0.saturating_sub(prev_net.0)) as f64 / dt).round() as u64;
+        let net_tx_bps = ((cur_net.1.saturating_sub(prev_net.1)) as f64 / dt).round() as u64;
+        let net_bps = net_rx_bps.saturating_add(net_tx_bps);
+        prev_net = cur_net;
 
         let mut cpu_pct = 0u64;
         if let Some((idle, total)) = read_cpu_times() {
@@ -181,6 +214,7 @@ fn main() {
                 r#""gpu_pct":{},"gpu_mhz":{},"gpu_max_mhz":{},"gpu_temp":{:.1},"gpu_hist":{},"#,
                 r#""ram_used_mb":{},"ram_total_mb":{},"ram_pct":{},"ram_hist":{},"#,
                 r#""bat_pct":{},"bat_temp":{:.1},"bat_status":"{}","#,
+                r#""net_rx_bps":{},"net_tx_bps":{},"net_bps":{},"#,
                 r#""apps":[{}]"#,
                 "}}"
             ),
@@ -199,6 +233,9 @@ fn main() {
             bat_pct,
             bat_temp,
             escape_json(&bat_status),
+            net_rx_bps,
+            net_tx_bps,
+            net_bps,
             apps_json.join(",")
         );
 

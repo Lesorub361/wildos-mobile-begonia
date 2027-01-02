@@ -548,39 +548,16 @@ def patch_wild_shell(shell_qml_dir):
     readonly property color wallSurface2: tinted("#1c1f25", 0.07)
     readonly property color wallSurface3: tinted("#24272d", 0.07)
     readonly property color wallLine: tinted("#2d3038", 0.12)
-    readonly property color wallCard: "#1a1d23" """,
+    readonly property color wallCard: "#1a1d23\"""",
         """    // Midnight Obsidian glass palette with gentle accent harmony.
     readonly property color wallSurface0: tinted("#090b10", 0.03)
     readonly property color wallSurface1: tinted("#121621", 0.035)
     readonly property color wallSurface2: tinted("#181d2b", 0.04)
     readonly property color wallSurface3: tinted("#21283a", 0.04)
     readonly property color wallLine: Qt.rgba(1, 1, 1, 0.10)
-    readonly property color wallCard: Qt.rgba(15 / 255, 18 / 255, 28 / 255, 0.74) """,
-        "wild-shell Theme.qml obsidian glass surfaces",
-        required=False,
-    )
-    # Exact match without trailing space
-    with open(theme_qml, "r", encoding="utf-8") as f:
-        tsrc = f.read()
-    if 'readonly property color wallCard: "#1a1d23"' in tsrc:
-        replace_exact(
-            theme_qml,
-            """    // The boards' dark tones, for the wallpaper side of the shell.
-    readonly property color wallSurface0: tinted("#0f1115", 0.07)
-    readonly property color wallSurface1: tinted("#16181d", 0.07)
-    readonly property color wallSurface2: tinted("#1c1f25", 0.07)
-    readonly property color wallSurface3: tinted("#24272d", 0.07)
-    readonly property color wallLine: tinted("#2d3038", 0.12)
-    readonly property color wallCard: "#1a1d23\"""",
-            """    // Midnight Obsidian glass palette with gentle accent harmony.
-    readonly property color wallSurface0: tinted("#090b10", 0.03)
-    readonly property color wallSurface1: tinted("#121621", 0.035)
-    readonly property color wallSurface2: tinted("#181d2b", 0.04)
-    readonly property color wallSurface3: tinted("#21283a", 0.04)
-    readonly property color wallLine: Qt.rgba(1, 1, 1, 0.10)
     readonly property color wallCard: Qt.rgba(15 / 255, 18 / 255, 28 / 255, 0.74)""",
-            "wild-shell Theme.qml obsidian glass surfaces",
-        )
+        "wild-shell Theme.qml obsidian glass surfaces",
+    )
     replace_exact(
         theme_qml,
         '    // Cards: one flat tone, no border, no shadow.\n'
@@ -2022,13 +1999,6 @@ Item {
         border.color: Theme.glassBorder""",
         "wild-shell Pulldown.qml glass header button",
     )
-    replace_exact(
-        pulldown,
-        '                text: "Swipe up to close"',
-        '                text: "Смахните вверх, чтобы закрыть"',
-        "wild-shell Pulldown.qml Russian swipe hint",
-        required=False,
-    )
 
     # 2l. LongPressMenu.qml: luminous border + rounded-20 glass menu card
     lp = os.path.join(shell_qml_dir, "LongPressMenu.qml")
@@ -2081,45 +2051,30 @@ Item {
     )
 
     # 2m3. StatusBar.qml: Live network speed indicator next to the clock!
+    # Reads net_bps from /run/begonia-sysmon/status.json (regular tmpfs file -> 100% reliable
+    # with Qt6 XMLHttpRequest, unlike 0-byte /proc/net/dev).
     status_bar = os.path.join(shell_qml_dir, "StatusBar.qml")
     replace_exact(
         status_bar,
         """    Row {
         anchors.left: parent.left
         anchors.leftMargin: Theme.u(30)""",
-        """    // Live network speed monitor (Wi-Fi + SIM ccmni0 + USB) from /proc/net/dev.
-    property string netSpeed: ""
-    property double _netPrevBytes: -1
-    property double _netPrevTs: 0
+        """    // Live network speed monitor (Wi-Fi + SIM ccmni0 + USB) from begonia-sysmon status.json.
+    property string netSpeed: "0 КБ/с"
     function pollNetSpeed() {
         var xhr = new XMLHttpRequest()
-        xhr.open("GET", "file:///proc/net/dev", true)
+        xhr.open("GET", "file:///run/begonia-sysmon/status.json", true)
         xhr.onreadystatechange = function() {
             if (xhr.readyState === XMLHttpRequest.DONE && (xhr.status === 200 || xhr.status === 0)) {
-                var lines = (xhr.responseText || "").split("\\n")
-                var total = 0
-                for (var i = 2; i < lines.length; i++) {
-                    var line = lines[i].trim()
-                    var col = line.indexOf(":")
-                    if (col < 0) continue
-                    var iface = line.slice(0, col).trim()
-                    if (iface === "lo" || iface === "p2p0" || iface.indexOf("dummy") === 0) continue
-                    var parts = line.slice(col + 1).trim().split(/\\s+/)
-                    if (parts.length >= 9) {
-                        total += (parseFloat(parts[0]) || 0) + (parseFloat(parts[8]) || 0)
-                    }
-                }
-                var now = Date.now()
-                if (bar._netPrevBytes >= 0 && now > bar._netPrevTs && total >= bar._netPrevBytes) {
-                    var bps = (total - bar._netPrevBytes) * 1000.0 / (now - bar._netPrevTs)
+                try {
+                    var d = JSON.parse(xhr.responseText)
+                    var bps = Number(d.net_bps || 0)
                     if (bps >= 1048576) bar.netSpeed = (bps / 1048576).toFixed(1) + " МБ/с"
-                    else if (bps >= 1024) bar.netSpeed = Math.round(bps / 1024) + " КБ/с"
-                    else bar.netSpeed = Math.round(bps) + " Б/с"
-                } else if (bar.netSpeed === "") {
-                    bar.netSpeed = "0 КБ/с"
-                }
-                bar._netPrevBytes = total
-                bar._netPrevTs = now
+                    else if (bps >= 10240) bar.netSpeed = Math.round(bps / 1024) + " КБ/с"
+                    else if (bps >= 1024) bar.netSpeed = (bps / 1024).toFixed(1) + " КБ/с"
+                    else if (bps >= 100) bar.netSpeed = Math.round(bps) + " Б/с"
+                    else bar.netSpeed = "0 КБ/с"
+                } catch (e) {}
             }
         }
         xhr.send()
@@ -2135,45 +2090,50 @@ Item {
     Row {
         anchors.left: parent.left
         anchors.leftMargin: Theme.u(20)""",
-        "wild-shell StatusBar.qml live /proc/net/dev speed poller",
+        "wild-shell StatusBar.qml live sysmon net speed poller",
     )
+    with open(status_bar, "r", encoding="utf-8") as f:
+        sb_src = f.read()
+    locked_str = 'qsTr("Заблокировано")' if 'qsTr("Заблокировано")' in sb_src else 'qsTr("Locked")'
     replace_exact(
         status_bar,
-        """        Text {
-            text: bar.locked ? qsTr("Locked") : Clock.time
+        f"""        Text {{
+            text: bar.locked ? {locked_str} : Clock.time
             visible: bar.locked || bar.showTime
             color: bar.ink
             font.family: Theme.fontUi
             font.pixelSize: Theme.u(15)
             font.weight: Theme.weight(Font.DemiBold)
-        }""",
-        """        Text {
-            text: bar.locked ? qsTr("Locked") : Clock.time
+        }}""",
+        f"""        Text {{
+            text: bar.locked ? {locked_str} : Clock.time
             visible: bar.locked || bar.showTime
             color: bar.ink
             font.family: Theme.fontUi
             font.pixelSize: Theme.u(15)
             font.weight: Theme.weight(Font.DemiBold)
-        }
-        Rectangle {
+        }}
+        Rectangle {{
             visible: !bar.locked && bar.showTime && bar.netSpeed !== "" && !ScreenRecorder.recording
             anchors.verticalCenter: parent.verticalCenter
             height: Theme.u(18)
             width: speedTxt.implicitWidth + Theme.u(10)
             radius: height / 2
-            color: Qt.rgba(bar.ink.r, bar.ink.g, bar.ink.b, 0.13)
-            Text {
+            color: Qt.rgba(bar.ink.r, bar.ink.g, bar.ink.b, 0.12)
+            border.width: 1
+            border.color: Qt.rgba(bar.ink.r, bar.ink.g, bar.ink.b, 0.16)
+            Text {{
                 id: speedTxt
                 anchors.centerIn: parent
                 text: bar.netSpeed
                 color: bar.ink
-                opacity: 0.90
+                opacity: 0.92
                 font.family: Theme.fontUi
                 font.pixelSize: Theme.u(10.5)
                 font.weight: Theme.weight(Font.DemiBold)
-                font.features: { "tnum": 1 }
-            }
-        }""",
+                font.features: {{ "tnum": 1 }}
+            }}
+        }}""",
         "wild-shell StatusBar.qml live internet speed pill next to clock",
     )
 
@@ -2618,7 +2578,7 @@ Item {
             f.write(ts)
         print(f"OK: wild-settings TreeStore.qml Russian summaries ({changed} replacements)")
 
-    # 3d. link.cpp: translate "Not paired" summary string from C++ backend
+    # 3d. link.cpp & apps.cpp: translate remaining C++ backend strings to Russian
     settings_pkg_dir = os.path.dirname(settings_qml_dir)
     link_cpp = os.path.join(settings_pkg_dir, "src", "link.cpp")
     if os.path.isfile(link_cpp):
@@ -2629,6 +2589,37 @@ Item {
             "wild-settings link.cpp Russian Not paired",
             required=False,
         )
+    apps_settings_cpp = os.path.join(settings_pkg_dir, "src", "apps.cpp")
+    if os.path.isfile(apps_settings_cpp):
+        with open(apps_settings_cpp, "r", encoding="utf-8") as f:
+            asrc = f.read()
+        acount = 0
+        for old, new in [
+            ('tr("Part of Wild OS")', 'QStringLiteral("Компонент Wild OS")'),
+            ('tr("Installed locally")', 'QStringLiteral("Установлено локально")'),
+            ('tr("From Debian")', 'QStringLiteral("Из Debian")'),
+            ('tr("Made for Wild OS")', 'QStringLiteral("Для Wild OS")'),
+            ('tr("From Flathub")', 'QStringLiteral("Из Flathub")'),
+            ('tr("All your files")', 'QStringLiteral("Все файлы")'),
+            ('tr("Some folders")', 'QStringLiteral("Выбранные папки")'),
+            ('tr("Only what you pick")', 'QStringLiteral("Только выбранные")'),
+            ('tr("Not asked for")', 'QStringLiteral("Не запрашивается")'),
+            ('tr("Files")', 'QStringLiteral("Файлы")'),
+            ('tr("Internet")', 'QStringLiteral("Интернет")'),
+            ('tr("Camera")', 'QStringLiteral("Камера")'),
+            ('tr("Microphone")', 'QStringLiteral("Микрофон")'),
+            ('tr("Location")', 'QStringLiteral("Геолокация")'),
+            ('tr("Contacts")', 'QStringLiteral("Контакты")'),
+            ('tr("Allowed")', 'QStringLiteral("Разрешено")'),
+            ('tr("Off")', 'QStringLiteral("Выкл")'),
+        ]:
+            if old in asrc:
+                asrc = asrc.replace(old, new)
+                acount += 1
+        if acount:
+            with open(apps_settings_cpp, "w", encoding="utf-8") as f:
+                f.write(asrc)
+            print(f"OK: wild-settings apps.cpp Russian AppInfo strings ({acount} replacements)")
 
     # 3e. AboutPage.qml: Complete flagship redesign with Redmi Note 8 Pro hero card,
     # accurate GitHub release version, live hardware & cellular specs, colored badges, 100% Russian.
