@@ -121,16 +121,40 @@ def run_data(args):
         return False
 
 
+def disable_nm_ppp_autoconnect():
+    """Prevent NetworkManager from repeatedly dialing serial PPP (ATD*99#) over ttyMTMD0;
+    hardware DPMAIF ccmni0 carries mobile data instead."""
+    try:
+        out = subprocess.check_output(
+            ["nmcli", "-t", "-f", "TYPE,UUID,AUTOCONNECT", "connection", "show"],
+            stderr=subprocess.DEVNULL, text=True, timeout=5,
+        )
+        for line in out.splitlines():
+            parts = line.split(":")
+            if len(parts) >= 3 and parts[0] == "gsm" and parts[2] == "yes":
+                subprocess.run(
+                    ["nmcli", "connection", "modify", parts[1], "connection.autoconnect", "no"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                )
+                log(f"disabled NM PPP autoconnect on gsm profile {parts[1]} (DPMAIF ccmni0 owns data)")
+    except Exception:
+        pass
+
+
 def main():
     log("starting DPMAIF ccmni0 automatic mobile-data controller")
     bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
     active_apn = None
     fail_streak = 0
     next_try = 0.0
+    last_ppp_check = 0.0
 
     while True:
         time.sleep(2.5)
         now = time.monotonic()
+        if now - last_ppp_check >= 30.0:
+            disable_nm_ppp_autoconnect()
+            last_ppp_check = now
         wwan_on = get_wwan_enabled(bus)
         mstate = get_modem_state(bus)
         has_ip = ccmni_has_ip()

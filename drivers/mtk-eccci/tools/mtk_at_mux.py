@@ -280,10 +280,32 @@ _RE_REG_URC = re.compile(
 _RE_CSCB = re.compile(
     rb'(\+CSCB:\s*\d+,"[^"]*","[^"]*"),\d+'
 )
+_RE_COMMA_SPACE = re.compile(
+    rb'(\+(?:CPMS|CNMI|CLIP|CSCS|CSMS):[^\r\n]*)'
+)
+_MTK_DROP_URCS = (
+    b"+ECPI:", b"+ESPEECH:", b"+ECSQ:", b"+CEN1:", b"+CEN2:",
+    b"+EIF:", b"+EWIFIPDNACT:", b"+EPDN:", b"+EDRETRY:",
+    b"+CIREPI:", b"+CNEMS1:", b"+EIND:", b"+EOPS:", b"+ECCAUSE:",
+    b"+EREJINFO:", b"+EREGINFO:", b"+EIMSCFG:",
+)
 
 
 def normalize_mtk_at(data: bytes) -> bytes:
-    """Normalize MediaTek MOLY.LR13 extended CREG/CGREG/CEREG/CSCB responses to 3GPP TS 27.007."""
+    """Normalize MediaTek MOLY.LR13 extended CREG/CGREG/CEREG/CSCB/SMS responses to 3GPP TS 27.007."""
+    if b"+" not in data:
+        return data
+    # Drop noisy MediaTek-only URCs that can break ModemManager voice/SMS parsers
+    if any(p in data for p in _MTK_DROP_URCS):
+        kept = []
+        for ln in data.splitlines(keepends=True):
+            st = ln.strip()
+            if st and any(st.startswith(p) for p in _MTK_DROP_URCS):
+                continue
+            kept.append(ln)
+        data = b"".join(kept)
+        if not data:
+            return data
     if b"+C" not in data:
         return data
     # Query form: +C[E|G]REG: <n>,<stat>,"<lac>","<ci>",<act>[,"<rac>"],<cause_t>,<cause>
@@ -297,6 +319,8 @@ def normalize_mtk_at(data: bytes) -> bytes:
     data = _RE_REG_URC.sub(rb'\1\2,"\3","\4",\5', data)
     # +CSCB: <mode>,"<mids>","<dcss>",<extra> -> 3 fields
     data = _RE_CSCB.sub(rb'\1', data)
+    # Strip MTK spaces after commas in +CPMS/+CNMI/+CLIP/+CSCS/+CSMS lines
+    data = _RE_COMMA_SPACE.sub(lambda m: m.group(1).replace(b", ", b","), data)
     return data
 
 
@@ -352,6 +376,9 @@ def preinit_modem(at_fd: int, erat: int = 1):
         ("AT+ESLP=0", 0.8),
         ("AT+EDALLOW=1", 0.8),
         (f"AT+ERAT={erat}", 1.5),
+        ("AT+CLIP=1", 0.8),
+        ("AT+CRC=1", 0.8),
+        ("AT+COLP=0", 0.8),
         ("AT+CFUN=1", 5.0),
     ):
         resp = _wait_at_cmd(at_fd, cmd, timeout=wt)

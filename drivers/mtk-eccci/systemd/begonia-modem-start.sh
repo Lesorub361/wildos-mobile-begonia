@@ -119,10 +119,10 @@ for _ in $(seq 1 20); do
   sleep 0.1
 done
 
-# 6. Start AT raw bridge with pre-init (AT+ESLP=0, AT+ERAT=1, AT+CFUN=1, wait +CPIN:)
-log "Starting mtk_at_mux.py --raw-bridge --init..."
+# 6. Start AT raw bridge with pre-init (AT+ESLP=0, AT+ERAT=6 4G/3G/2G auto, AT+CFUN=1, wait +CPIN:)
+log "Starting mtk_at_mux.py --raw-bridge --init --erat 6..."
 nohup python3 -u "${LIB_DIR}/mtk_at_mux.py" \
-  --raw-bridge --init --erat 1 --ready-file "$READY_FILE" \
+  --raw-bridge --init --erat 6 --ready-file "$READY_FILE" \
   > /run/begonia-at-mux.log 2>&1 < /dev/null &
 echo $! > "$MUX_PID_FILE"
 
