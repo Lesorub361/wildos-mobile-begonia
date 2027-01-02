@@ -2304,6 +2304,771 @@ function privacy(id) { return PRIVACY[id] === true }
         "wild-shell AppIcon.qml full-tile custom SVG icons",
     )
 
+    # 2p. main.cpp: always default QT_IM_MODULES=wildos so Qt6 never falls back to generic
+    # text-input-v3 (which popped up wild-keyboard over LockScreen PinPad!).
+    main_cpp = os.path.join(shell_pkg_dir, "src", "main.cpp")
+    replace_exact(
+        main_cpp,
+        '    qputenv("QML_XHR_ALLOW_FILE_READ", "1");\n    QGuiApplication app(argc, argv);',
+        '    qputenv("QML_XHR_ALLOW_FILE_READ", "1");\n'
+        '    if (!qEnvironmentVariableIsSet("QT_IM_MODULES")) qputenv("QT_IM_MODULES", "wildos");\n'
+        '    QGuiApplication app(argc, argv);',
+        "wild-shell main.cpp enforce QT_IM_MODULES=wildos",
+    )
+
+    # 2q. LockScreen.qml: strictly hide on-screen keyboard on lock/PIN pad & disable hidden passwordInput
+    lock_qml = os.path.join(shell_qml_dir, "LockScreen.qml")
+    replace_exact(
+        lock_qml,
+        """    function reset() {
+        stage = "lock"
+        dragY = 0
+        entry.clear()""",
+        """    function reset() {
+        Keyboard.hide()
+        Qt.inputMethod.hide()
+        stage = "lock"
+        dragY = 0
+        entry.clear()""",
+        "wild-shell LockScreen.qml hide keyboard on reset",
+    )
+    replace_exact(
+        lock_qml,
+        """        if (lock.lockType === "password") passwordInput.forceActiveFocus()
+        else entry.forceActiveFocus()""",
+        """        if (lock.lockType === "password") passwordInput.forceActiveFocus()
+        else {
+            Keyboard.hide()
+            Qt.inputMethod.hide()
+            entry.forceActiveFocus()
+        }""",
+        "wild-shell LockScreen.qml hide keyboard on PIN unlock",
+    )
+    replace_exact(
+        lock_qml,
+        """                focus: lock.stage === "pin" && lock.lockType === "password"
+                enabled: !Auth.busy""",
+        """                focus: lock.stage === "pin" && lock.lockType === "password"
+                enabled: lock.lockType === "password" && !Auth.busy""",
+        "wild-shell LockScreen.qml disable passwordInput when lockType is pin",
+    )
+
+    # 2r. QuickSettings C++: native ModemManager1 SIM PIN detection & async SendPin + Enable
+    qs_h = os.path.join(shell_pkg_dir, "src", "quicksettings.h")
+    replace_exact(
+        qs_h,
+        """    Q_PROPERTY(int signalLevel READ signalLevel NOTIFY changed)
+    Q_PROPERTY(QString network READ network NOTIFY changed)
+    Q_PROPERTY(bool noService READ noService NOTIFY changed)""",
+        """    Q_PROPERTY(int signalLevel READ signalLevel NOTIFY changed)
+    Q_PROPERTY(QString network READ network NOTIFY changed)
+    Q_PROPERTY(bool noService READ noService NOTIFY changed)
+    Q_PROPERTY(bool simPinRequired READ simPinRequired NOTIFY changed)
+    Q_PROPERTY(int simPinRetries READ simPinRetries NOTIFY changed)
+    Q_PROPERTY(bool simPinBusy READ simPinBusy NOTIFY simPinChanged)
+    Q_PROPERTY(QString simPinError READ simPinError NOTIFY simPinChanged)""",
+        "wild-shell quicksettings.h SIM PIN properties",
+    )
+    replace_exact(
+        qs_h,
+        """    int signalLevel() const { return m_signalLevel; }
+    QString network() const { return m_network; }
+    bool noService() const { return m_noService; }""",
+        """    int signalLevel() const { return m_signalLevel; }
+    QString network() const { return m_network; }
+    bool noService() const { return m_noService; }
+    bool simPinRequired() const { return m_simPinRequired; }
+    int simPinRetries() const { return m_simPinRetries; }
+    bool simPinBusy() const { return m_simPinBusy; }
+    QString simPinError() const { return m_simPinError; }
+    Q_INVOKABLE void unlockSimPin(const QString &pin);
+    Q_INVOKABLE void clearSimPinError();""",
+        "wild-shell quicksettings.h SIM PIN methods",
+    )
+    replace_exact(
+        qs_h,
+        """signals:
+    void changed();
+    void layoutChanged();""",
+        """signals:
+    void changed();
+    void layoutChanged();
+    void simPinChanged();
+    void simPinSucceeded();
+    void simPinFailed(const QString &error);""",
+        "wild-shell quicksettings.h SIM PIN signals",
+    )
+    replace_exact(
+        qs_h,
+        """    void readModems();
+    void readProfiles();
+
+    bool m_airplane = false;
+    bool m_hasAirplane = false;
+    bool m_mobileData = false;
+    bool m_hasModem = false;
+    int m_signalLevel = 0;
+    QString m_network;
+    bool m_noService = true;""",
+        """    void readModems();
+    void enableModemsAfterUnlock();
+    void readProfiles();
+
+    bool m_airplane = false;
+    bool m_hasAirplane = false;
+    bool m_mobileData = false;
+    bool m_hasModem = false;
+    int m_signalLevel = 0;
+    QString m_network;
+    bool m_noService = true;
+    bool m_simPinRequired = false;
+    int m_simPinRetries = 3;
+    bool m_simPinBusy = false;
+    QString m_simPinError;
+    QString m_simPath;""",
+        "wild-shell quicksettings.h SIM PIN private fields",
+    )
+
+    qs_cpp = os.path.join(shell_pkg_dir, "src", "quicksettings.cpp")
+    replace_exact(
+        qs_cpp,
+        """             bool any = false;
+             int level = 0;
+             QString network;
+             bool noService = true;
+             if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+                 const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
+                 QMap<QDBusObjectPath, QMap<QString, QVariantMap>> objects;
+                 arg >> objects;
+                 any = !objects.isEmpty();
+                 if (any) {
+                     const QVariantMap modem = objects.first().value("org.freedesktop.ModemManager1.Modem");
+                     // MM_MODEM_STATE_REGISTERED and up have a network;
+                     // below it (no SIM, failed, searching) there is none.
+                     noService = modem.value("State").toInt() < 8;
+                     if (!noService) {
+                         uint percent = 0;
+                         bool recent = false;
+                         const QDBusArgument quality = modem.value("SignalQuality").value<QDBusArgument>();
+                         quality.beginStructure();
+                         quality >> percent >> recent;
+                         quality.endStructure();
+                         level = percent >= 70 ? 4 : percent >= 50 ? 3 : percent >= 30 ? 2 : percent >= 10 ? 1 : 0;
+                         const uint tech = modem.value("AccessTechnologies").toUInt();
+                         network = (tech & (1u << 15)) ? "5G"
+                                 : (tech & ((1u << 14) | (1u << 16) | (1u << 17))) ? "LTE"
+                                 : (tech & (0xfu << 6)) ? "H+"
+                                 : (tech & (1u << 5)) ? "3G"
+                                 : (tech & (1u << 4)) ? "E"
+                                 : (tech & ((1u << 1) | (1u << 2) | (1u << 3))) ? "G" : "";
+                     }
+                 }
+             }
+             if (any != m_hasModem || level != m_signalLevel || network != m_network || noService != m_noService) {
+                 m_hasModem = any;
+                 m_signalLevel = level;
+                 m_network = network;
+                 m_noService = noService;
+                 emit changed();
+             }""",
+        """             bool any = false;
+             int level = 0;
+             QString network;
+             bool noService = true;
+             bool simPinReq = false;
+             int simRetries = 3;
+             QString simPath;
+             if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+                 const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
+                 QMap<QDBusObjectPath, QMap<QString, QVariantMap>> objects;
+                 arg >> objects;
+                 any = !objects.isEmpty();
+                 if (any) {
+                     const QVariantMap modem = objects.first().value("org.freedesktop.ModemManager1.Modem");
+                     const uint unlockReq = modem.value("UnlockRequired").toUInt();
+                     const QString sp = modem.value("Sim").value<QDBusObjectPath>().path();
+                     if (unlockReq == 2u && !sp.isEmpty() && sp != "/") {
+                         simPinReq = true;
+                         simPath = sp;
+                         const QVariant rv = modem.value("UnlockRetries");
+                         if (rv.canConvert<QDBusArgument>()) {
+                             const QDBusArgument rarg = rv.value<QDBusArgument>();
+                             rarg.beginMap();
+                             while (!rarg.atEnd()) {
+                                 uint k = 0, v = 0;
+                                 rarg.beginMapEntry();
+                                 rarg >> k >> v;
+                                 rarg.endMapEntry();
+                                 if (k == 2u) {
+                                     simRetries = int(v);
+                                 }
+                             }
+                             rarg.endMap();
+                         }
+                     }
+                     // MM_MODEM_STATE_REGISTERED and up have a network;
+                     // below it (no SIM, failed, searching) there is none.
+                     noService = modem.value("State").toInt() < 8;
+                     if (!noService) {
+                         uint percent = 0;
+                         bool recent = false;
+                         const QDBusArgument quality = modem.value("SignalQuality").value<QDBusArgument>();
+                         quality.beginStructure();
+                         quality >> percent >> recent;
+                         quality.endStructure();
+                         level = percent >= 70 ? 4 : percent >= 50 ? 3 : percent >= 30 ? 2 : percent >= 10 ? 1 : 0;
+                         const uint tech = modem.value("AccessTechnologies").toUInt();
+                         network = (tech & (1u << 15)) ? "5G"
+                                 : (tech & ((1u << 14) | (1u << 16) | (1u << 17))) ? "LTE"
+                                 : (tech & (0xfu << 6)) ? "H+"
+                                 : (tech & (1u << 5)) ? "3G"
+                                 : (tech & (1u << 4)) ? "E"
+                                 : (tech & ((1u << 1) | (1u << 2) | (1u << 3))) ? "G" : "";
+                     }
+                 }
+             }
+             m_simPath = simPath;
+             if (any != m_hasModem || level != m_signalLevel || network != m_network || noService != m_noService
+                 || simPinReq != m_simPinRequired || simRetries != m_simPinRetries) {
+                 m_hasModem = any;
+                 m_signalLevel = level;
+                 m_network = network;
+                 m_noService = noService;
+                 m_simPinRequired = simPinReq;
+                 m_simPinRetries = simRetries;
+                 if (!simPinReq && !m_simPinError.isEmpty()) {
+                     m_simPinError.clear();
+                     emit simPinChanged();
+                 }
+                 emit changed();
+             }""",
+        "wild-shell quicksettings.cpp detect SIM PIN lock & retries",
+    )
+    replace_exact(
+        qs_cpp,
+        """void QuickSettings::modemsChanged()
+{
+    readModems();
+}""",
+        """void QuickSettings::modemsChanged()
+{
+    readModems();
+}
+
+void QuickSettings::clearSimPinError()
+{
+    if (!m_simPinError.isEmpty()) {
+        m_simPinError.clear();
+        emit simPinChanged();
+    }
+}
+
+void QuickSettings::enableModemsAfterUnlock()
+{
+    call(QDBusConnection::systemBus(), MM, MM_PATH, "org.freedesktop.DBus.ObjectManager",
+         "GetManagedObjects", {}, this, [this](const QDBusMessage &reply) {
+             if (reply.type() == QDBusMessage::ReplyMessage && !reply.arguments().isEmpty()) {
+                 const QDBusArgument arg = reply.arguments().first().value<QDBusArgument>();
+                 QMap<QDBusObjectPath, QMap<QString, QVariantMap>> objects;
+                 arg >> objects;
+                 for (auto it = objects.cbegin(); it != objects.cend(); ++it) {
+                     const QVariantMap m = it.value().value("org.freedesktop.ModemManager1.Modem");
+                     if (!m.isEmpty() && m.value("State").toInt() < 6) {
+                         call(QDBusConnection::systemBus(), MM, it.key().path(),
+                              "org.freedesktop.ModemManager1.Modem", "Enable", {true},
+                              this, [this](const QDBusMessage &) { readModems(); }, false, 15000);
+                     }
+                 }
+             }
+             readModems();
+         }, false);
+}
+
+void QuickSettings::unlockSimPin(const QString &pin)
+{
+    const QString clean = pin.trimmed();
+    if (m_simPinBusy || clean.size() < 4 || m_simPath.isEmpty()) {
+        return;
+    }
+    m_simPinBusy = true;
+    m_simPinError.clear();
+    emit simPinChanged();
+    call(QDBusConnection::systemBus(), MM, m_simPath,
+         "org.freedesktop.ModemManager1.Sim", "SendPin", {clean},
+         this, [this](const QDBusMessage &reply) {
+             m_simPinBusy = false;
+             if (reply.type() == QDBusMessage::ReplyMessage) {
+                 m_simPinError.clear();
+                 m_simPinRequired = false;
+                 emit simPinChanged();
+                 emit simPinSucceeded();
+                 emit changed();
+                 QTimer::singleShot(1800, this, &QuickSettings::enableModemsAfterUnlock);
+                 QTimer::singleShot(4500, this, &QuickSettings::enableModemsAfterUnlock);
+             } else {
+                 const QString err = reply.errorName() + " " + reply.errorMessage();
+                 if (err.contains("IncorrectPassword", Qt::CaseInsensitive)
+                     || err.contains("incorrect", Qt::CaseInsensitive)) {
+                     m_simPinError = QStringLiteral("Неверный PIN-код");
+                 } else if (err.contains("SimPuk", Qt::CaseInsensitive)) {
+                     m_simPinError = QStringLiteral("SIM заблокирована — нужен PUK");
+                 } else {
+                     m_simPinError = QStringLiteral("Ошибка разблокировки SIM");
+                 }
+                 emit simPinChanged();
+                 emit simPinFailed(m_simPinError);
+                 QTimer::singleShot(350, this, &QuickSettings::readModems);
+             }
+         }, false, 20000);
+}""",
+        "wild-shell quicksettings.cpp async SIM SendPin & Enable",
+    )
+
+    # 2s. SimPinOverlay.qml: Native flagship Obsidian Glass SIM PIN pad inside wild-shell!
+    write_qml(
+        os.path.join(shell_qml_dir, "SimPinOverlay.qml"),
+        """
+import QtQuick
+import WildShell
+import WildShell.Backend
+
+// Native full-screen SIM PIN unlock overlay in Midnight Obsidian Glass.
+// Zero TextInput -> on-screen keyboard NEVER pops up over the numeric keypad!
+Item {
+    id: overlay
+    signal dismissed()
+
+    property string pin: ""
+    property bool busy: QuickSettings.simPinBusy
+    property string errorMsg: QuickSettings.simPinError
+    readonly property int dotCount: Math.max(4, Math.min(8, pin.length))
+    readonly property var keyOrder: ["1", "2", "3", "4", "5", "6", "7", "8", "9", "del", "0", "enter"]
+
+    function clear() {
+        pin = ""
+        QuickSettings.clearSimPinError()
+    }
+    function press(d) {
+        if (busy || pin.length >= 8) return
+        QuickSettings.clearSimPinError()
+        pin += d
+    }
+    function back() {
+        if (busy || pin.length === 0) return
+        pin = pin.slice(0, -1)
+    }
+    function submit() {
+        if (busy || pin.length < 4) return
+        QuickSettings.unlockSimPin(pin)
+    }
+
+    onVisibleChanged: {
+        if (visible) {
+            Keyboard.hide()
+            Qt.inputMethod.hide()
+            clear()
+        }
+    }
+
+    Connections {
+        target: QuickSettings
+        function onSimPinSucceeded() {
+            Haptics.success()
+            flash.restart()
+        }
+        function onSimPinFailed(err) {
+            Haptics.error()
+            shakeAnim.restart()
+        }
+    }
+
+    // Deep obsidian backdrop
+    Rectangle {
+        anchors.fill: parent
+        color: "#080b12"
+    }
+
+    // Subtle top ambient accent glow
+    Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: Theme.u(280)
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16) }
+            GradientStop { position: 0.6; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.04) }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+    }
+
+    StatusBar {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        ink: Theme.wallText
+    }
+
+    // Header: SIM icon squircle + title + retries/error pill
+    Column {
+        id: headerCol
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Theme.u(78)
+        width: parent.width - Theme.u(48)
+        spacing: Theme.u(10)
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: Theme.u(54)
+            height: width
+            radius: Theme.u(18)
+            color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+            border.width: 1
+            border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.36)
+
+            Glyph {
+                anchors.centerIn: parent
+                size: Theme.u(26)
+                strokeWidth: 2.0
+                color: Theme.accent
+                // Crisp SIM card outline + contact pins
+                path: "M6 3h8l4 4v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8 11h8v7H8zM12 11v7M8 14.5h8"
+            }
+        }
+
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            text: "PIN-код SIM-карты"
+            color: Theme.wallText
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.u(22)
+            font.weight: Theme.weight(Font.DemiBold)
+            font.letterSpacing: -0.015 * Theme.u(22)
+        }
+
+        Rectangle {
+            anchors.horizontalCenter: parent.horizontalCenter
+            height: Theme.u(28)
+            width: Math.min(parent.width, subTxt.implicitWidth + Theme.u(24))
+            radius: height / 2
+            color: overlay.errorMsg !== ""
+                ? Qt.rgba(255 / 255, 110 / 255, 104 / 255, 0.16)
+                : overlay.busy
+                    ? Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.16)
+                    : Qt.rgba(1, 1, 1, 0.08)
+            border.width: 1
+            border.color: overlay.errorMsg !== ""
+                ? Qt.rgba(255 / 255, 130 / 255, 124 / 255, 0.36)
+                : Qt.rgba(1, 1, 1, 0.12)
+
+            Text {
+                id: subTxt
+                anchors.centerIn: parent
+                text: overlay.busy ? "Проверка PIN-кода..."
+                    : overlay.errorMsg !== "" ? (overlay.errorMsg + " · попыток: " + QuickSettings.simPinRetries)
+                    : ("Осталось попыток: " + QuickSettings.simPinRetries)
+                color: overlay.errorMsg !== "" ? "#ff9b95"
+                    : overlay.busy ? Theme.accent
+                    : Qt.rgba(1, 1, 1, 0.78)
+                font.family: Theme.fontUi
+                font.pixelSize: Theme.u(12.5)
+                font.weight: Theme.weight(Font.Medium)
+            }
+        }
+    }
+
+    // Dynamic 4-8 PIN dots with spring pop-in & shake on wrong PIN
+    Row {
+        id: dots
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Theme.u(222)
+        spacing: Theme.u(18)
+        transform: Translate { id: shakeX }
+
+        Repeater {
+            model: overlay.dotCount
+            Item {
+                id: dot
+                required property int index
+                readonly property bool filled: index < overlay.pin.length
+                width: Theme.u(13)
+                height: width
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: "transparent"
+                    border.width: Math.max(1, Theme.u(1.6))
+                    border.color: overlay.errorMsg !== "" ? Qt.rgba(1, 0.55, 0.52, 0.75) : Qt.rgba(1, 1, 1, 0.48)
+                    opacity: 1 - dotFill.opacity
+                }
+                Rectangle {
+                    id: dotFill
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: flash.running ? flashColour.value : "#ffffff"
+                    scale: dotGrow.value
+                    opacity: dot.filled ? 1 : 0
+                    Behavior on opacity { NumberAnimation { duration: Motion.effectsFastMs; easing.type: Motion.effectsEasing } }
+                }
+                Spring {
+                    id: dotGrow
+                    token: Motion.spatialFast
+                    precision: 0.002
+                    to: 1
+                }
+                onFilledChanged: {
+                    if (filled) {
+                        dotGrow.jump(0)
+                        dotGrow.release(1, 34)
+                    } else {
+                        dotGrow.release(0.6)
+                    }
+                }
+            }
+        }
+    }
+
+    QtObject { id: flashColour; property color value: "#ffffff" }
+    SequentialAnimation {
+        id: flash
+        ColorAnimation { target: flashColour; property: "value"; from: "#ffffff"; to: Theme.accent; duration: Motion.effectsFastMs }
+        ColorAnimation { target: flashColour; property: "value"; to: "#ffffff"; duration: Motion.effectsDefaultMs }
+    }
+    SequentialAnimation {
+        id: shakeAnim
+        NumberAnimation { target: shakeX; property: "x"; to: Theme.u(11); duration: 50; easing.type: Easing.OutSine }
+        NumberAnimation { target: shakeX; property: "x"; to: -Theme.u(9); duration: 70; easing.type: Easing.InOutSine }
+        NumberAnimation { target: shakeX; property: "x"; to: Theme.u(7); duration: 70; easing.type: Easing.InOutSine }
+        NumberAnimation { target: shakeX; property: "x"; to: -Theme.u(4); duration: 65; easing.type: Easing.InOutSine }
+        NumberAnimation { target: shakeX; property: "x"; to: 0; duration: 70; easing.type: Easing.InSine }
+        PauseAnimation { duration: 90 }
+        ScriptAction { script: overlay.pin = "" }
+    }
+
+    // 3 x 4 Glass numeric keypad (identical tactile language to LockScreen PinPad)
+    Grid {
+        id: keys
+        anchors.top: dots.bottom
+        anchors.topMargin: Theme.u(34)
+        anchors.horizontalCenter: parent.horizontalCenter
+        columns: 3
+        rowSpacing: Theme.u(14)
+
+        Repeater {
+            model: overlay.keyOrder
+            Item {
+                id: cell
+                required property string modelData
+                readonly property bool digit: modelData !== "enter" && modelData !== "del"
+                width: Theme.u(302 / 3)
+                height: Theme.u(76)
+
+                Item {
+                    id: key
+                    visible: cell.digit
+                    anchors.centerIn: parent
+                    width: Theme.u(76)
+                    height: width
+                    scale: press.value
+                    property real lit: 0
+
+                    Rectangle {
+                        id: ring
+                        anchors.centerIn: parent
+                        width: parent.width + 2 * ringSize
+                        height: width
+                        radius: Theme.cornerFor(width)
+                        color: "transparent"
+                        border.width: Theme.u(2)
+                        border.color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55 * ringFade)
+                        property real ringSize: 0
+                        property real ringFade: 0
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Theme.cornerFor(width)
+                        color: Qt.rgba(1, 1, 1, 0.09 + 0.45 * key.lit)
+                        border.width: 1
+                        border.color: Qt.rgba(1, 1, 1, 0.14 + 0.30 * key.lit)
+                    }
+                    Text {
+                        anchors.centerIn: parent
+                        text: cell.modelData
+                        color: Qt.tint(Theme.wallText, Qt.rgba(16 / 255, 20 / 255, 28 / 255, key.lit))
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.u(28)
+                        font.weight: Theme.weight(Font.Light)
+                    }
+                    Spring {
+                        id: press
+                        token: Motion.spatialFast
+                        precision: 0.001
+                        to: digitTap.pressed ? 0.92 : 1
+                    }
+                    ParallelAnimation {
+                        id: hit
+                        NumberAnimation { target: key; property: "lit"; from: 1; to: 0; duration: 420; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: ring; property: "ringSize"; from: 0; to: Theme.u(15); duration: 420; easing.type: Easing.OutCubic }
+                        NumberAnimation { target: ring; property: "ringFade"; from: 1; to: 0; duration: 420; easing.type: Easing.OutQuad }
+                    }
+                    Connections {
+                        target: digitTap
+                        function onPressedChanged() {
+                            if (digitTap.pressed) {
+                                hit.stop()
+                                key.lit = 1
+                            } else {
+                                hit.restart()
+                            }
+                        }
+                    }
+                }
+
+                // Confirm button (->), lights up once 4+ digits are entered
+                Rectangle {
+                    visible: cell.modelData === "enter"
+                    anchors.centerIn: parent
+                    width: Theme.u(76)
+                    height: width
+                    radius: Theme.cornerFor(width)
+                    color: Theme.accent
+                    opacity: overlay.pin.length >= 4 && !overlay.busy ? 1.0 : 0.36
+                    Behavior on opacity { NumberAnimation { duration: 150 } }
+                    scale: enterPress.value
+                    Spring {
+                        id: enterPress
+                        token: Motion.spatialFast
+                        precision: 0.001
+                        to: enterTap.pressed ? 0.92 : 1
+                    }
+                    Glyph {
+                        anchors.centerIn: parent
+                        path: "M5 12h14M13 6l6 6-6 6"
+                        size: Theme.u(28)
+                        color: Theme.accentInk
+                    }
+                }
+                TapHandler {
+                    id: enterTap
+                    enabled: cell.modelData === "enter" && !overlay.busy && overlay.pin.length >= 4
+                    onPressedChanged: if (pressed) Haptics.tick()
+                    onTapped: overlay.submit()
+                }
+                TapHandler {
+                    id: digitTap
+                    enabled: cell.digit && !overlay.busy
+                    gesturePolicy: TapHandler.ReleaseWithinBounds
+                    onPressedChanged: if (pressed) Haptics.tick()
+                    onTapped: overlay.press(cell.modelData)
+                }
+
+                // Backspace key
+                Rectangle {
+                    visible: cell.modelData === "del"
+                    anchors.centerIn: parent
+                    width: Theme.u(76)
+                    height: width
+                    radius: Theme.cornerFor(width)
+                    color: delTap.pressed ? Qt.rgba(1, 1, 1, 0.14) : "transparent"
+                    Glyph {
+                        anchors.centerIn: parent
+                        path: Glyphs.backspace
+                        size: Theme.u(26)
+                        color: Theme.wallText
+                        opacity: overlay.pin.length > 0 ? 0.92 : 0.35
+                    }
+                }
+                TapHandler {
+                    id: delTap
+                    enabled: cell.modelData === "del" && !overlay.busy
+                    longPressThreshold: 0.4
+                    onPressedChanged: if (pressed && overlay.pin.length > 0) Haptics.tick()
+                    onTapped: overlay.back()
+                    onLongPressed: overlay.pin = ""
+                }
+            }
+        }
+    }
+
+    // Bottom glass pill: Skip
+    Rectangle {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: Theme.u(36)
+        height: Theme.u(42)
+        width: skipTxt.implicitWidth + Theme.u(44)
+        radius: height / 2
+        color: skipTap.pressed ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(1, 1, 1, 0.08)
+        border.width: 1
+        border.color: Qt.rgba(1, 1, 1, 0.14)
+
+        Text {
+            id: skipTxt
+            anchors.centerIn: parent
+            text: "Пропустить"
+            color: Qt.rgba(1, 1, 1, 0.85)
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.u(14.5)
+            font.weight: Theme.weight(Font.Medium)
+        }
+        TapHandler {
+            id: skipTap
+            onTapped: {
+                Haptics.tick()
+                overlay.dismissed()
+            }
+        }
+    }
+}
+""",
+        "wild-shell SimPinOverlay.qml native Obsidian Glass SIM PIN pad",
+    )
+
+    # 2t. Main.qml: hide keyboard when locking + mount native simPinWindow overlay
+    main_qml = os.path.join(shell_qml_dir, "Main.qml")
+    replace_exact(
+        main_qml,
+        """            if (root.locked) {
+                lockScreen.reset()
+                lockWindow.visible = true""",
+        """            if (root.locked) {
+                Keyboard.hide()
+                lockScreen.reset()
+                lockWindow.visible = true""",
+        "wild-shell Main.qml hide keyboard on lock",
+    )
+    replace_exact(
+        main_qml,
+        """    // The dim before the screen goes off (behaviour spec: 30% over 400 ms,""",
+        """    property bool simPinDismissed: false
+    property Connections simPinWatch: Connections {
+        target: QuickSettings
+        function onChanged() {
+            if (!QuickSettings.simPinRequired) root.simPinDismissed = false
+        }
+    }
+    property Window simPinWindow: Window {
+        id: simPinWindow
+        visible: !root.locked && !lockWindow.visible && QuickSettings.simPinRequired && !root.simPinDismissed
+        color: "#080b12"
+        title: "wild-shell sim pin"
+        LayerShell.Window.scope: "wild-sim-pin"
+        LayerShell.Window.layer: LayerShell.Window.LayerOverlay
+        LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
+                                   | LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight
+        LayerShell.Window.exclusionZone: -1
+        LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+        onVisibleChanged: if (visible) Keyboard.hide()
+
+        SimPinOverlay {
+            anchors.fill: parent
+            onDismissed: root.simPinDismissed = true
+        }
+    }
+
+    // The dim before the screen goes off (behaviour spec: 30% over 400 ms,""",
+        "wild-shell Main.qml mount native SimPinOverlay window",
+    )
+
 
 # =============================================================================
 # 3. WILD-SETTINGS REDESIGN (Color-coded Badges, Section Headers, Chevrons, RU)
@@ -2943,6 +3708,16 @@ Page {
         os.path.join(settings_qml_dir, "AboutPage.qml"),
         about_src,
         "wild-settings AboutPage.qml",
+    )
+
+    # 3f. Main.qml: include "about" in dedicated screens so `--page about` opens flagship AboutPage.qml
+    settings_main = os.path.join(settings_qml_dir, "Main.qml")
+    replace_exact(
+        settings_main,
+        '"fingerprint", "computer"]',
+        '"fingerprint", "computer", "about"]',
+        "wild-settings Main.qml route --page about to dedicated AboutPage.qml",
+        required=False,
     )
 
 
