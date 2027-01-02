@@ -86,6 +86,150 @@ def send_sim_pin(modem_path: str, sim_path: str, pin: str):
     return True, ""
 
 
+def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
+    import gi
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk, Gdk, GLib
+
+    unlocked = {"ok": False}
+
+    css = b"""
+    window { background-color: #0e1015; color: #f4f6fb; }
+    .pin-title { font-size: 20px; font-weight: 700; color: #ffffff; }
+    .pin-sub { font-size: 13px; color: #a7b1c2; }
+    .pin-err { font-size: 13px; font-weight: 600; color: #ff8f87; }
+    entry.pin-entry {
+        background-color: #181c24; color: #ffffff;
+        border: 1px solid rgba(255,255,255,0.14); border-radius: 14px;
+        font-size: 22px; padding: 10px 14px;
+    }
+    button.pin-key {
+        background-image: none; background-color: #1b2029; color: #ffffff;
+        border: 1px solid rgba(255,255,255,0.08); border-radius: 16px;
+        font-size: 20px; font-weight: 600;
+    }
+    button.pin-key:active { background-color: #2c3342; }
+    button.pin-ok {
+        background-image: none; background-color: #8fb4ff; color: #0f1530;
+        border: none; border-radius: 16px; font-size: 17px; font-weight: 700;
+    }
+    button.pin-cancel {
+        background-image: none; background-color: rgba(255,255,255,0.07); color: #cfd6e4;
+        border: none; border-radius: 14px; font-size: 14px; padding: 10px;
+    }
+    """
+    provider = Gtk.CssProvider()
+    provider.load_from_data(css)
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    win = Gtk.Window(title="PIN-код SIM-карты")
+    win.set_default_size(360, 560)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    win.connect("destroy", Gtk.main_quit)
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    box.set_margin_top(48)
+    box.set_margin_bottom(24)
+    box.set_margin_start(24)
+    box.set_margin_end(24)
+    win.add(box)
+
+    title = Gtk.Label(label="Введите PIN-код SIM-карты")
+    title.get_style_context().add_class("pin-title")
+    box.pack_start(title, False, False, 0)
+
+    sub = Gtk.Label(label=f"Осталось попыток: {retries}")
+    sub.get_style_context().add_class("pin-sub")
+    box.pack_start(sub, False, False, 0)
+
+    entry = Gtk.Entry()
+    entry.set_visibility(False)
+    entry.set_invisible_char("•")
+    entry.set_alignment(0.5)
+    entry.set_placeholder_text("4–8 цифр")
+    entry.get_style_context().add_class("pin-entry")
+    box.pack_start(entry, False, False, 4)
+
+    err = Gtk.Label(label="")
+    err.get_style_context().add_class("pin-err")
+    box.pack_start(err, False, False, 0)
+
+    def on_digit(d: str):
+        cur = entry.get_text()
+        if len(cur) < 8:
+            entry.set_text(cur + d)
+
+    def on_backspace():
+        cur = entry.get_text()
+        if cur:
+            entry.set_text(cur[:-1])
+
+    def on_submit(_w=None):
+        pin = entry.get_text().strip()
+        if len(pin) < 4 or not pin.isdigit():
+            err.set_text("PIN должен содержать 4–8 цифр")
+            return
+        err.set_text("Проверка PIN...")
+        while Gtk.events_pending():
+            Gtk.main_iteration()
+        ok, msg = send_sim_pin(modem_path, sim_path, pin)
+        if ok:
+            unlocked["ok"] = True
+            win.close()
+        else:
+            entry.set_text("")
+            info = get_locked_modem()
+            if info:
+                sub.set_text(f"Осталось попыток: {info[2]}")
+            err.set_text(msg)
+
+    grid = Gtk.Grid(row_spacing=10, column_spacing=10)
+    grid.set_row_homogeneous(True)
+    grid.set_column_homogeneous(True)
+    keys = [
+        ("1", 0, 0), ("2", 1, 0), ("3", 2, 0),
+        ("4", 0, 1), ("5", 1, 1), ("6", 2, 1),
+        ("7", 0, 2), ("8", 1, 2), ("9", 2, 2),
+        ("⌫", 0, 3), ("0", 1, 3), ("OK", 2, 3),
+    ]
+    for label, col, row in keys:
+        btn = Gtk.Button(label=label)
+        btn.set_size_request(82, 62)
+        if label == "OK":
+            btn.get_style_context().add_class("pin-ok")
+            btn.connect("clicked", on_submit)
+        elif label == "⌫":
+            btn.get_style_context().add_class("pin-key")
+            btn.connect("clicked", lambda _b: on_backspace())
+        else:
+            btn.get_style_context().add_class("pin-key")
+            btn.connect("clicked", lambda _b, d=label: on_digit(d))
+        grid.attach(btn, col, row, 1, 1)
+    box.pack_start(grid, True, True, 6)
+
+    cancel = Gtk.Button(label="Позже")
+    cancel.get_style_context().add_class("pin-cancel")
+    cancel.connect("clicked", lambda _b: win.close())
+    box.pack_end(cancel, False, False, 0)
+
+    entry.connect("activate", on_submit)
+    win.show_all()
+    win.present()
+    Gtk.main()
+    return unlocked["ok"]
+
+
+def show_pin_dialog(modem_path: str, sim_path: str, retries: int) -> bool:
+    import gi
+    try:
+        gi.require_version("Gtk", "4.0")
+        return show_pin_dialog_gtk4(modem_path, sim_path, retries)
+    except Exception:
+        return show_pin_dialog_gtk3(modem_path, sim_path, retries)
+
+
 def show_pin_dialog_gtk4(modem_path: str, sim_path: str, retries: int) -> bool:
     import gi
     gi.require_version("Gtk", "4.0")
@@ -207,10 +351,15 @@ def main():
             continue
         # Ensure Wayland display is available before popping window
         if not os.environ.get("WAYLAND_DISPLAY") and not os.environ.get("DISPLAY"):
-            time.sleep(2.0)
-            continue
+            xdg = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+            if os.path.exists(os.path.join(xdg, "wayland-0")):
+                os.environ["WAYLAND_DISPLAY"] = "wayland-0"
+                os.environ["XDG_RUNTIME_DIR"] = xdg
+            else:
+                time.sleep(2.0)
+                continue
         try:
-            ok = show_pin_dialog_gtk4(mpath, sim_path, retries)
+            ok = show_pin_dialog(mpath, sim_path, retries)
             if not ok:
                 prompted_sim = sim_path
         except Exception as e:
