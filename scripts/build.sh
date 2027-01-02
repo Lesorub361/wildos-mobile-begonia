@@ -540,6 +540,20 @@ LC_ALL=ru_RU.UTF-8
 LOCEOF
 ln -sf /etc/locale.conf "$ROOTFS/etc/default/locale"
 
+# Stamp accurate Begonia GitHub Release version into /etc/os-release
+if [ -f "$ROOTFS/etc/os-release" ]; then
+  BEG_SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+  BEG_VER="v0.1.0-alpha-${GITHUB_RUN_NUMBER:-local}"
+  sed -i \
+    -e "s/^IMAGE_ID=.*/IMAGE_ID=wildos-mobile-begonia/" \
+    -e "s/^VERSION=.*/VERSION=\"${BEG_VER} (Begonia)\"/" \
+    -e "s/^PRETTY_NAME=.*/PRETTY_NAME=\"Wild OS Mobile ${BEG_VER} (Redmi Note 8 Pro)\"/" \
+    -e "s/^IMAGE_VERSION=.*/IMAGE_VERSION=${BEG_VER}/" \
+    "$ROOTFS/etc/os-release"
+  grep -q '^BEGONIA_VERSION=' "$ROOTFS/etc/os-release" || echo "BEGONIA_VERSION=\"${BEG_VER}\"" >> "$ROOTFS/etc/os-release"
+  grep -q '^BEGONIA_BUILD_ID=' "$ROOTFS/etc/os-release" || echo "BEGONIA_BUILD_ID=\"${BEG_VER} (${BEG_SHORT_SHA})\"" >> "$ROOTFS/etc/os-release"
+fi
+
 # Configure foot terminal padding and safe GTK4 headerbar top inset for the notch
 if [ -d "$ROOTFS/home/wild" ]; then
   mkdir -p "$ROOTFS/home/wild/.config/foot" "$ROOTFS/home/wild/.config/gtk-4.0"

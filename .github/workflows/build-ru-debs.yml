@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout begonia repo
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install build tools
         run: |
@@ -31,6 +33,14 @@ jobs:
 
       - name: Apply Russian QML translations, Sysmon widget & Obsidian Glass UI redesign
         run: |
+          SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo dev)"
+          LATEST_TAG="$(git tag --list 'v0.1.0-alpha-*' --sort=-v:refname | head -n1 || true)"
+          if [ -z "$LATEST_TAG" ]; then
+            LATEST_TAG="v0.1.0-alpha-${GITHUB_RUN_NUMBER:-125}"
+          fi
+          export BEGONIA_GIT_VERSION="${LATEST_TAG}"
+          export BEGONIA_BUILD_ID="${LATEST_TAG} (${SHORT_SHA})"
+          echo "Baking version: ${BEGONIA_BUILD_ID}"
           python3 scripts/translate-wild-ru.py \
             /tmp/wildos-mobile/packages/wild-shell/qml \
             /tmp/wildos-mobile/packages/wild-settings/qml \

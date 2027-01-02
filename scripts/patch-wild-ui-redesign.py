@@ -441,8 +441,51 @@ Item {
         "wild-ui Switch.qml",
     )
 
-    # 1f. AppIcon.qml: graceful styled fallback tile if an app's icon fails to load
+    # 1f. AppIcon.qml: fix Qt6 Panfrost hidden-layer invisibility bug (which caused
+    # icons dragged into empty dock slots to disappear!) by always rendering `art`
+    # directly with a lightweight shadow Rectangle underneath instead of hiding `art`
+    # behind a MultiEffect FBO, plus add a graceful fallback squircle tile.
     app_icon = os.path.join(ui_dir, "AppIcon.qml")
+    replace_exact(
+        app_icon,
+        """    Item {
+        id: art
+        anchors.fill: parent
+        visible: !icon.shadow
+        layer.enabled: icon.shadow""",
+        """    Rectangle {
+        visible: icon.shadow && (icon.known || icon.tiled || icon.source.toString() !== "")
+        x: 0
+        y: Math.max(1, 2.5 * icon.size / 60)
+        width: icon.width
+        height: icon.height
+        radius: icon.shape === "circle" ? width / 2 : width * 0.27
+        color: Qt.rgba(0, 0, 0, 0.28)
+    }
+
+    Item {
+        id: art
+        anchors.fill: parent
+        visible: true""",
+        "wild-ui AppIcon.qml fix hidden-layer MultiEffect invisibility bug",
+    )
+    replace_exact(
+        app_icon,
+        """    MultiEffect {
+        visible: icon.shadow
+        source: art
+        anchors.fill: art
+        autoPaddingEnabled: true
+        shadowEnabled: true
+        shadowColor: "#000000"
+        shadowOpacity: 0.22
+        shadowBlur: 1
+        blurMax: Math.max(1, Math.round(8 * icon.size / 60))
+        shadowVerticalOffset: 3 * icon.size / 60
+    }""",
+        """    // Shadow rendered natively behind art above (immune to Qt6 FBO hidden-layer bug).""",
+        "wild-ui AppIcon.qml remove buggy MultiEffect FBO shadow",
+    )
     replace_exact(
         app_icon,
         """        Image {
@@ -576,14 +619,14 @@ def patch_wild_shell(shell_qml_dir):
         "wild-shell Theme.qml smoother radii",
     )
 
-    # 2b. Card.qml: Frosted glass surface with subtle 1px hairline border + top sheen
+    # 2b. Card.qml: Frosted glass surface with subtle 1px hairline border, top sheen & gentle accent tint
     write_qml(
         os.path.join(shell_qml_dir, "Card.qml"),
         """
 import QtQuick
 import WildShell
 
-// Glassmorphic card surface with subtle luminous border and soft top sheen.
+// Glassmorphic card surface with luminous border, soft top sheen & subtle accent harmony.
 Rectangle {
     color: Theme.card
     radius: Theme.radiusCard
@@ -596,8 +639,9 @@ Rectangle {
         radius: Math.max(0, parent.radius - 1)
         z: -1
         gradient: Gradient {
-            GradientStop { position: 0.0; color: Theme.dark ? Qt.rgba(1, 1, 1, 0.065) : Qt.rgba(1, 1, 1, 0.45) }
-            GradientStop { position: 0.45; color: "transparent" }
+            GradientStop { position: 0.0; color: Theme.dark ? Qt.rgba(1, 1, 1, 0.075) : Qt.rgba(1, 1, 1, 0.50) }
+            GradientStop { position: 0.42; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.dark ? 0.035 : 0.025) }
+            GradientStop { position: 1.0; color: "transparent" }
         }
     }
 }
@@ -975,20 +1019,23 @@ Card {
                         text: Clock.time
                         color: Theme.wallText
                         font.family: Theme.fontClock
-                        font.pixelSize: Theme.u(42)
+                        font.pixelSize: Theme.u(44)
                         font.weight: Theme.weight(Font.Light)
-                        font.letterSpacing: -0.03 * Theme.u(42)
+                        font.letterSpacing: -0.03 * Theme.u(44)
                         font.features: { "tnum": 1 }
                         style: Text.Raised
-                        styleColor: Qt.rgba(0, 0, 0, 0.42)
+                        styleColor: Qt.rgba(0, 0, 0, 0.48)
                     }
 
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter
-                        width: Theme.u(1.5)
-                        height: Theme.u(34)
+                        width: Theme.u(2)
+                        height: Theme.u(36)
                         radius: 1
-                        color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.55)
+                        gradient: Gradient {
+                            GradientStop { position: 0.0; color: Theme.accent }
+                            GradientStop { position: 1.0; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.20) }
+                        }
                     }
 
                     Column {
@@ -1001,9 +1048,9 @@ Card {
                             font.family: Theme.fontUi
                             font.pixelSize: Theme.u(11)
                             font.weight: Theme.weight(Font.Bold)
-                            font.letterSpacing: 0.08 * Theme.u(11)
+                            font.letterSpacing: 0.09 * Theme.u(11)
                             style: Text.Raised
-                            styleColor: Qt.rgba(0, 0, 0, 0.45)
+                            styleColor: Qt.rgba(0, 0, 0, 0.48)
                         }
                         Row {
                             spacing: Theme.u(8)
@@ -1014,7 +1061,7 @@ Card {
                                 font.pixelSize: Theme.u(18)
                                 font.weight: Theme.weight(Font.DemiBold)
                                 style: Text.Raised
-                                styleColor: Qt.rgba(0, 0, 0, 0.40)
+                                styleColor: Qt.rgba(0, 0, 0, 0.45)
                             }
                             Text {
                                 visible: home.weather !== null
@@ -1030,6 +1077,28 @@ Card {
                     }
                 }
 
+                // Sleek frosted greeting chip on the right
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: Theme.u(28)
+                    width: greetTxt.implicitWidth + Theme.u(18)
+                    radius: height / 2
+                    color: Qt.rgba(14 / 255, 18 / 255, 28 / 255, 0.56)
+                    border.width: 1
+                    border.color: Qt.rgba(1, 1, 1, 0.16)
+                    Text {
+                        id: greetTxt
+                        anchors.centerIn: parent
+                        text: Clock.greeting
+                        color: Theme.wallText
+                        opacity: 0.92
+                        font.family: Theme.fontUi
+                        font.pixelSize: Theme.u(11)
+                        font.weight: Theme.weight(Font.DemiBold)
+                    }
+                }
+
                 TapHandler {
                     enabled: !home.editing
                     onTapped: home.openFirst(["org.wildos.Clock", "org.wildos.Calendar", "org.gnome.Calendar"])
@@ -1039,29 +1108,55 @@ Card {
     )
     replace_exact(
         home_qml,
+        '        const d = fitDock(Defaults.dock(HomeLayout, Apps).map(id => id !== "" && Apps.installed(id) ? id : ""))',
+        '        const d = fitDock(Defaults.dock(HomeLayout, Apps, cols).map(id => id !== "" && Apps.installed(id) ? id : ""))',
+        "wild-shell Home.qml preserve all 5 dock slots in dense mode",
+    )
+    replace_exact(
+        home_qml,
         """        // The dock: the same row on every page, Android's hotseat. Icons
         // only, as there.
         // Four buttons that stay, each showing whatever its cell holds: a
         // button rebuilt under a dragging finger would lose the drop.
         Repeater {""",
-        """        // Floating frosted-glass dock container pill behind the hotseat row.
-        Rectangle {
-            id: dockPill
-            x: Theme.u(12)
-            y: Theme.u(home.dockTop - 8)
-            width: parent.width - Theme.u(24)
-            height: Theme.u(home.dockH + 16)
-            radius: Theme.u(28)
-            color: Theme.dockBg
-            border.width: 1
-            border.color: Theme.dockBorder
+        """        // Floating 3D layered frosted-glass dock container pill behind the hotseat row.
+        Item {
+            id: dockPillWrap
+            x: Theme.u(10)
+            y: Theme.u(home.dockTop - 10)
+            width: parent.width - Theme.u(20)
+            height: Theme.u(home.dockH + 20)
+
+            // Soft ambient drop shadow halo for floating 3D depth
             Rectangle {
                 anchors.fill: parent
-                anchors.margins: 1
-                radius: parent.radius - 1
-                gradient: Gradient {
-                    GradientStop { position: 0.0; color: Theme.dark ? Qt.rgba(1, 1, 1, 0.08) : Qt.rgba(1, 1, 1, 0.45) }
-                    GradientStop { position: 0.5; color: "transparent" }
+                anchors.topMargin: Theme.u(4)
+                anchors.bottomMargin: -Theme.u(3)
+                anchors.leftMargin: Theme.u(3)
+                anchors.rightMargin: Theme.u(3)
+                radius: Theme.u(30)
+                color: Qt.rgba(0, 0, 0, 0.34)
+            }
+
+            Rectangle {
+                id: dockPill
+                anchors.fill: parent
+                radius: Theme.u(29)
+                color: Theme.dark ? Qt.rgba(14 / 255, 18 / 255, 29 / 255, 0.72) : Qt.rgba(1, 1, 1, 0.80)
+                border.width: 1
+                border.color: Theme.dark ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(15 / 255, 17 / 255, 25 / 255, 0.12)
+                clip: true
+
+                // Top specular glass highlight
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    radius: parent.radius - 1
+                    gradient: Gradient {
+                        GradientStop { position: 0.0; color: Theme.dark ? Qt.rgba(1, 1, 1, 0.11) : Qt.rgba(1, 1, 1, 0.55) }
+                        GradientStop { position: 0.45; color: "transparent" }
+                        GradientStop { position: 1.0; color: Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, Theme.dark ? 0.09 : 0.06) }
+                    }
                 }
             }
         }
@@ -1071,7 +1166,15 @@ Card {
         // Four buttons that stay, each showing whatever its cell holds: a
         // button rebuilt under a dragging finger would lose the drop.
         Repeater {""",
-        "wild-shell Home.qml floating frosted glass dock pill",
+        "wild-shell Home.qml floating 3D frosted glass dock pill",
+    )
+    replace_exact(
+        home_qml,
+        """                appKey: cellKey
+                opacity: cellKey === "" || ghost ? 0 : 1""",
+        """                appKey: cellKey
+                opacity: cellKey === "" || ghost ? 0 : 1""",
+        "wild-shell Home.qml dock button keeps opacity-based ghosting for smooth drag",
     )
     replace_exact(
         home_qml,
@@ -1940,13 +2043,215 @@ Item {
         "wild-shell LongPressMenu.qml frosted glass card",
     )
 
-    # 2m. AppButton.qml: hide stray RemoveBadge on empty dock slots in Edit Mode
+    # 2m. AppButton.qml: hide stray RemoveBadge on empty dock slots + crisper labels on wallpaper
     app_btn = os.path.join(shell_qml_dir, "AppButton.qml")
     replace_exact(
         app_btn,
         '            visible: button.canRemove && !button.ghost',
         '            visible: button.canRemove && !button.ghost && button.appKey !== ""',
         "wild-shell AppButton.qml hide RemoveBadge on empty slots",
+    )
+    replace_exact(
+        app_btn,
+        """            font.weight: Theme.weight(Font.Medium)
+            style: button.onWall ? Text.Raised : Text.Normal
+            styleColor: Qt.rgba(0, 0, 0, 0.45)""",
+        """            font.weight: Theme.weight(button.onWall ? Font.DemiBold : Font.Medium)
+            style: button.onWall ? Text.Raised : Text.Normal
+            styleColor: Qt.rgba(0, 0, 0, 0.68)""",
+        "wild-shell AppButton.qml crisper wallpaper labels",
+    )
+
+    # 2m2. homedefaults.js: preserve all `size` dock slots (fixes 5th dock app vanishing in dense mode!)
+    home_defaults = os.path.join(shell_qml_dir, "homedefaults.js")
+    replace_exact(
+        home_defaults,
+        """function dock(layout, apps) {
+    var cells = layout.dockSaved ? layout.dock.slice() : firstInstalled(DOCK, apps)
+    while (cells.length < DOCK_SIZE) cells.push("")
+    return cells.slice(0, DOCK_SIZE)
+}""",
+        """function dock(layout, apps, size) {
+    var n = (size && size > 0) ? size : DOCK_SIZE
+    var cells = layout.dockSaved ? layout.dock.slice() : firstInstalled(DOCK, apps)
+    while (cells.length < n) cells.push("")
+    return cells.slice(0, n)
+}""",
+        "wild-shell homedefaults.js preserve all dock slots for 5-col dense grid",
+    )
+
+    # 2m3. StatusBar.qml: Live network speed indicator next to the clock!
+    status_bar = os.path.join(shell_qml_dir, "StatusBar.qml")
+    replace_exact(
+        status_bar,
+        """    Row {
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.u(30)""",
+        """    // Live network speed monitor (Wi-Fi + SIM ccmni0 + USB) from /proc/net/dev.
+    property string netSpeed: ""
+    property double _netPrevBytes: -1
+    property double _netPrevTs: 0
+    function pollNetSpeed() {
+        var xhr = new XMLHttpRequest()
+        xhr.open("GET", "file:///proc/net/dev", true)
+        xhr.onreadystatechange = function() {
+            if (xhr.readyState === XMLHttpRequest.DONE && (xhr.status === 200 || xhr.status === 0)) {
+                var lines = (xhr.responseText || "").split("\\n")
+                var total = 0
+                for (var i = 2; i < lines.length; i++) {
+                    var line = lines[i].trim()
+                    var col = line.indexOf(":")
+                    if (col < 0) continue
+                    var iface = line.slice(0, col).trim()
+                    if (iface === "lo" || iface === "p2p0" || iface.indexOf("dummy") === 0) continue
+                    var parts = line.slice(col + 1).trim().split(/\\s+/)
+                    if (parts.length >= 9) {
+                        total += (parseFloat(parts[0]) || 0) + (parseFloat(parts[8]) || 0)
+                    }
+                }
+                var now = Date.now()
+                if (bar._netPrevBytes >= 0 && now > bar._netPrevTs && total >= bar._netPrevBytes) {
+                    var bps = (total - bar._netPrevBytes) * 1000.0 / (now - bar._netPrevTs)
+                    if (bps >= 1048576) bar.netSpeed = (bps / 1048576).toFixed(1) + " МБ/с"
+                    else if (bps >= 1024) bar.netSpeed = Math.round(bps / 1024) + " КБ/с"
+                    else bar.netSpeed = Math.round(bps) + " Б/с"
+                } else if (bar.netSpeed === "") {
+                    bar.netSpeed = "0 КБ/с"
+                }
+                bar._netPrevBytes = total
+                bar._netPrevTs = now
+            }
+        }
+        xhr.send()
+    }
+    Timer {
+        interval: 1500
+        running: Power.screenOn && !bar.locked && bar.showTime
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: bar.pollNetSpeed()
+    }
+
+    Row {
+        anchors.left: parent.left
+        anchors.leftMargin: Theme.u(20)""",
+        "wild-shell StatusBar.qml live /proc/net/dev speed poller",
+    )
+    replace_exact(
+        status_bar,
+        """        Text {
+            text: bar.locked ? qsTr("Locked") : Clock.time
+            visible: bar.locked || bar.showTime
+            color: bar.ink
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.u(15)
+            font.weight: Theme.weight(Font.DemiBold)
+        }""",
+        """        Text {
+            text: bar.locked ? qsTr("Locked") : Clock.time
+            visible: bar.locked || bar.showTime
+            color: bar.ink
+            font.family: Theme.fontUi
+            font.pixelSize: Theme.u(15)
+            font.weight: Theme.weight(Font.DemiBold)
+        }
+        Rectangle {
+            visible: !bar.locked && bar.showTime && bar.netSpeed !== "" && !ScreenRecorder.recording
+            anchors.verticalCenter: parent.verticalCenter
+            height: Theme.u(18)
+            width: speedTxt.implicitWidth + Theme.u(10)
+            radius: height / 2
+            color: Qt.rgba(bar.ink.r, bar.ink.g, bar.ink.b, 0.13)
+            Text {
+                id: speedTxt
+                anchors.centerIn: parent
+                text: bar.netSpeed
+                color: bar.ink
+                opacity: 0.90
+                font.family: Theme.fontUi
+                font.pixelSize: Theme.u(10.5)
+                font.weight: Theme.weight(Font.DemiBold)
+                font.features: { "tnum": 1 }
+            }
+        }""",
+        "wild-shell StatusBar.qml live internet speed pill next to clock",
+    )
+
+    # 2m4. HorizontalSlider.qml: sleek glass-bordered rounded-18 sliders + % badge
+    slider_qml = os.path.join(shell_qml_dir, "HorizontalSlider.qml")
+    replace_exact(
+        slider_qml,
+        """    Rectangle {
+        anchors.fill: parent
+        radius: Theme.u(12)
+        color: Theme.panelTile
+    }
+    Rectangle {
+        id: fill
+        width: slider.width * Math.max(slider.minimum, slider.shown)
+        height: parent.height
+        color: Theme.accent
+        topLeftRadius: Theme.u(12)
+        bottomLeftRadius: Theme.u(12)
+        // Square at the leading edge until it reaches the track's corner.
+        readonly property real endRadius: Math.max(0, Theme.u(12) - (slider.width - width))
+        topRightRadius: endRadius
+        bottomRightRadius: endRadius
+    }""",
+        """    Rectangle {
+        anchors.fill: parent
+        radius: Theme.u(16)
+        color: Theme.panelTile
+        border.width: 1
+        border.color: Theme.glassBorder
+    }
+    Rectangle {
+        id: fill
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: 1
+        x: 1
+        width: Math.max(Theme.u(42), (slider.width - 2) * Math.max(slider.minimum, slider.shown))
+        color: Theme.accent
+        radius: Theme.u(15)
+    }
+    Text {
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.u(14)
+        anchors.verticalCenter: parent.verticalCenter
+        text: Math.round(slider.shown * 100) + "%"
+        color: slider.shown > 0.85 ? "#13161b" : Theme.textSecondary
+        font.family: Theme.fontUi
+        font.pixelSize: Theme.u(12)
+        font.weight: Theme.weight(Font.DemiBold)
+        font.features: { "tnum": 1 }
+    }""",
+        "wild-shell HorizontalSlider.qml glass track + rounded accent fill + % readout",
+    )
+
+    # 2m5. LockScreen.qml: frosted glass notification cards & media pill
+    lock_qml = os.path.join(shell_qml_dir, "LockScreen.qml")
+    replace_exact(
+        lock_qml,
+        """                radius: Theme.u(22)
+                color: "#1a1d23\"""",
+        """                radius: Theme.u(22)
+                color: Theme.wallCard
+                border.width: 1
+                border.color: Theme.glassBorder""",
+        "wild-shell LockScreen.qml frosted glass count card",
+        required=False,
+    )
+    replace_exact(
+        lock_qml,
+        """                        radius: Theme.u(22)
+                        color: "#1a1d23\"""",
+        """                        radius: Theme.u(22)
+                        color: Theme.wallCard
+                        border.width: 1
+                        border.color: Theme.glassBorder""",
+        "wild-shell LockScreen.qml frosted glass notification card",
+        required=False,
     )
 
     # 2n. tiles.js: Russian Quick Settings tile labels
@@ -2326,10 +2631,10 @@ Item {
         )
 
     # 3e. AboutPage.qml: Complete flagship redesign with Redmi Note 8 Pro hero card,
-    # live hardware & cellular specs, colored squircle badges, 100% Russian.
-    write_qml(
-        os.path.join(settings_qml_dir, "AboutPage.qml"),
-        """
+    # accurate GitHub release version, live hardware & cellular specs, colored badges, 100% Russian.
+    git_ver = os.environ.get("BEGONIA_GIT_VERSION", "v0.1.0-alpha-124").strip() or "v0.1.0-alpha-124"
+    git_build = os.environ.get("BEGONIA_BUILD_ID", git_ver).strip() or git_ver
+    about_src = """
 import QtQuick
 import Wild.Ui
 import WildSettings.Backend
@@ -2344,8 +2649,20 @@ Page {
         : page.isBegonia ? "Redmi Note 8 Pro"
         : (Device.model.length > 0 ? Device.model : "Неизвестно")
     readonly property string osName: Sys.osRelease("NAME") || "Wild OS Mobile"
-    readonly property string osVersion: Sys.osRelease("VERSION") || "0.1 (Alpha)"
-    readonly property string build: Sys.osRelease("BUILD_ID") || Sys.osRelease("IMAGE_VERSION") || Device.wildVersion || "—"
+    readonly property string bakedVersion: "__BEGONIA_GIT_VERSION__"
+    readonly property string bakedBuild: "__BEGONIA_BUILD_ID__"
+    readonly property string osVersion: {
+        const bv = Sys.osRelease("BEGONIA_VERSION")
+        if (bv && bv.length > 0) return bv
+        const iv = Sys.osRelease("IMAGE_VERSION")
+        if (iv && iv.indexOf("alpha") >= 0) return iv
+        return bakedVersion
+    }
+    readonly property string build: {
+        const bid = Sys.osRelease("BEGONIA_BUILD_ID")
+        if (bid && bid.length > 0) return bid
+        return bakedBuild
+    }
     readonly property string ramText: {
         const raw = Sys.readFile("/proc/meminfo") || ""
         const m = /MemTotal:\\s+(\\d+)\\s+kB/.exec(raw)
@@ -2630,7 +2947,10 @@ Page {
 
     Gap { size: 24 }
 }
-""",
+""".replace("__BEGONIA_GIT_VERSION__", git_ver).replace("__BEGONIA_BUILD_ID__", git_build)
+    write_qml(
+        os.path.join(settings_qml_dir, "AboutPage.qml"),
+        about_src,
         "wild-settings AboutPage.qml",
     )
 
