@@ -94,28 +94,32 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
     unlocked = {"ok": False}
 
     css = b"""
-    window { background-color: #0b0e16; color: #f4f6fb; }
-    .pin-title { font-size: 21px; font-weight: 700; color: #ffffff; }
+    window { background-color: #090b12; color: #f4f6fb; }
+    .pin-title { font-size: 22px; font-weight: 700; color: #ffffff; }
     .pin-sub { font-size: 13px; color: #9ba7be; }
     .pin-err { font-size: 13px; font-weight: 600; color: #ff8f87; }
-    entry.pin-entry {
-        background-color: #141926; color: #ffffff;
-        border: 1px solid rgba(143,180,255,0.28); border-radius: 16px;
-        font-size: 22px; padding: 12px 16px;
+    .pin-display {
+        background-color: #131826; color: #ffffff;
+        border: 1px solid rgba(143,180,255,0.34); border-radius: 18px;
+        font-size: 28px; font-weight: 700; letter-spacing: 8px;
+        padding: 14px 16px;
+    }
+    .pin-display-empty {
+        color: #6b768f; font-size: 16px; font-weight: 500; letter-spacing: 0px;
     }
     button.pin-key {
         background-image: none; background-color: #151b29; color: #ffffff;
-        border: 1px solid rgba(255,255,255,0.10); border-radius: 18px;
-        font-size: 21px; font-weight: 600;
+        border: 1px solid rgba(255,255,255,0.10); border-radius: 20px;
+        font-size: 22px; font-weight: 600;
     }
     button.pin-key:active { background-color: #242f47; }
     button.pin-ok {
         background-image: none; background-color: #8fb4ff; color: #0c1328;
-        border: none; border-radius: 18px; font-size: 17px; font-weight: 700;
+        border: none; border-radius: 20px; font-size: 17px; font-weight: 700;
     }
     button.pin-cancel {
         background-image: none; background-color: rgba(255,255,255,0.08); color: #cfd6e4;
-        border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; font-size: 14px; padding: 11px;
+        border: 1px solid rgba(255,255,255,0.10); border-radius: 16px; font-size: 15px; padding: 12px;
     }
     """
     provider = Gtk.CssProvider()
@@ -125,13 +129,14 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
     )
 
     win = Gtk.Window(title="PIN-код SIM-карты")
-    win.set_default_size(360, 560)
+    win.set_decorated(False)
+    win.set_default_size(360, 740)
     win.set_position(Gtk.WindowPosition.CENTER)
     win.connect("destroy", Gtk.main_quit)
 
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-    box.set_margin_top(48)
-    box.set_margin_bottom(24)
+    box.set_margin_top(72)
+    box.set_margin_bottom(32)
     box.set_margin_start(24)
     box.set_margin_end(24)
     win.add(box)
@@ -144,30 +149,42 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
     sub.get_style_context().add_class("pin-sub")
     box.pack_start(sub, False, False, 0)
 
-    entry = Gtk.Entry()
-    entry.set_visibility(False)
-    entry.set_invisible_char("•")
-    entry.set_alignment(0.5)
-    entry.set_placeholder_text("4–8 цифр")
-    entry.get_style_context().add_class("pin-entry")
-    box.pack_start(entry, False, False, 4)
+    pin_buf = {"val": ""}
+    display_box = Gtk.EventBox()
+    display_box.get_style_context().add_class("pin-display")
+    display_lbl = Gtk.Label(label="4–8 цифр")
+    display_lbl.set_size_request(-1, 56)
+    display_lbl.get_style_context().add_class("pin-display-empty")
+    display_box.add(display_lbl)
+    box.pack_start(display_box, False, False, 8)
 
     err = Gtk.Label(label="")
     err.get_style_context().add_class("pin-err")
     box.pack_start(err, False, False, 0)
 
+    def refresh_display():
+        v = pin_buf["val"]
+        ctx = display_lbl.get_style_context()
+        if not v:
+            display_lbl.set_text("4–8 цифр")
+            ctx.add_class("pin-display-empty")
+        else:
+            display_lbl.set_text("•" * len(v))
+            ctx.remove_class("pin-display-empty")
+
     def on_digit(d: str):
-        cur = entry.get_text()
-        if len(cur) < 8:
-            entry.set_text(cur + d)
+        if len(pin_buf["val"]) < 8:
+            pin_buf["val"] += d
+            err.set_text("")
+            refresh_display()
 
     def on_backspace():
-        cur = entry.get_text()
-        if cur:
-            entry.set_text(cur[:-1])
+        if pin_buf["val"]:
+            pin_buf["val"] = pin_buf["val"][:-1]
+            refresh_display()
 
     def on_submit(_w=None):
-        pin = entry.get_text().strip()
+        pin = pin_buf["val"].strip()
         if len(pin) < 4 or not pin.isdigit():
             err.set_text("PIN должен содержать 4–8 цифр")
             return
@@ -179,13 +196,14 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
             unlocked["ok"] = True
             win.close()
         else:
-            entry.set_text("")
+            pin_buf["val"] = ""
+            refresh_display()
             info = get_locked_modem()
             if info:
                 sub.set_text(f"Осталось попыток: {info[2]}")
             err.set_text(msg)
 
-    grid = Gtk.Grid(row_spacing=10, column_spacing=10)
+    grid = Gtk.Grid(row_spacing=12, column_spacing=12)
     grid.set_row_homogeneous(True)
     grid.set_column_homogeneous(True)
     keys = [
@@ -196,7 +214,8 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
     ]
     for label, col, row in keys:
         btn = Gtk.Button(label=label)
-        btn.set_size_request(82, 62)
+        btn.set_can_focus(False)
+        btn.set_size_request(86, 68)
         if label == "OK":
             btn.get_style_context().add_class("pin-ok")
             btn.connect("clicked", on_submit)
@@ -207,14 +226,22 @@ def show_pin_dialog_gtk3(modem_path: str, sim_path: str, retries: int) -> bool:
             btn.get_style_context().add_class("pin-key")
             btn.connect("clicked", lambda _b, d=label: on_digit(d))
         grid.attach(btn, col, row, 1, 1)
-    box.pack_start(grid, True, True, 6)
+    box.pack_start(grid, True, True, 8)
 
     cancel = Gtk.Button(label="Позже")
+    cancel.set_can_focus(False)
     cancel.get_style_context().add_class("pin-cancel")
     cancel.connect("clicked", lambda _b: win.close())
     box.pack_end(cancel, False, False, 0)
 
-    entry.connect("activate", on_submit)
+    def _poll_external_unlock():
+        if get_locked_modem() is None:
+            unlocked["ok"] = True
+            win.close()
+            return False
+        return True
+
+    GLib.timeout_add(1500, _poll_external_unlock)
     win.show_all()
     win.present()
     Gtk.main()
